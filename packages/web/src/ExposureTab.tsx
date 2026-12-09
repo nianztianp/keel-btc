@@ -85,7 +85,8 @@ export function ExposureTab() {
       setReport(null);
       return;
     }
-    setSecret(null);
+    // An empty event right after a refusal (multi-event paste, IME) must not hide the alert.
+    if (value.trim() !== '') setSecret(null);
     setText(value);
   };
 
@@ -190,8 +191,8 @@ export function ExposureTab() {
             {t('input.loadFile')}
           </button>
           <input ref={fileRef} type="file" accept=".txt,.csv,.json,text/*,application/json" hidden onChange={onFile} />
-          {text && (
-            <button type="button" class="ghost small-btn" onClick={() => (setText(''), setReport(null))}>
+          {(text || secret) && (
+            <button type="button" class="ghost small-btn" onClick={() => (setText(''), setSecret(null), setReport(null))}>
               {t('input.clear')}
             </button>
           )}
