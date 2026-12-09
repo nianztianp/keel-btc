@@ -209,7 +209,9 @@ function printReport(r: Report, io: Io, t: ReturnType<typeof makeT>, c: (code: s
   io.out(
     c('90', `\n${t('result.meta', { checked: r.scriptsChecked, backend: r.backend.replace(/^Esplora /, ''), rules: r.rulesVersion, time: r.scannedAt })}`),
   );
-  io.out(c('90', t(r.totals.exposedSats > 0 ? 'next.calmReuse' : 'next.calm')));
+  const byRule = r.totals.byRule as Record<string, unknown>;
+  const reused = !!(byRule.REUSE_SPENT || byRule.SCRIPT_REVEALED || byRule.KEY_SPENT_ELSEWHERE);
+  io.out(c('90', t(reused ? 'next.calmReuse' : 'next.calm')));
 }
 
 function runLoan(o: Record<string, unknown>, io: Io, t: ReturnType<typeof makeT>, c: (code: string, s: string) => string): number {

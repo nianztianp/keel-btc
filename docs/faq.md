@@ -27,3 +27,5 @@
 **Can I check a multisig?** Yes, paste its descriptor (`wsh(sortedmulti(...))`). Ypub/Zpub alone are a single cosigner and are not enough.
 
 **Is the loan calculator advice?** No. It is arithmetic on the numbers you enter. Lenders may use their own price index, fees or partial liquidation.
+
+**Why does Satoshi's genesis address `1A1z…` show as not exposed?** Its public key is visible on the chain, in the genesis block's pay-to-pubkey (P2PK) output. Keel cannot connect that output to the address from the address alone, so a scan of the address does not see it (the note in the report says so). Scanning the outpoint `4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b:0` shows it as P2PK. Nothing here is a cause for alarm; no quantum computer can break Bitcoin today.

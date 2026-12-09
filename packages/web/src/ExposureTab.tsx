@@ -60,6 +60,8 @@ export function ExposureTab() {
   const [report, setReport] = useState<Report | null>(null);
   const abort = useRef<AbortController | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const [refusals, setRefusals] = useState(0);
 
   const parsed = useMemo(() => parseInput(text), [text]);
   const network: Network = 'network' in parsed && parsed.network !== 'mainnet' ? (parsed.network === 'regtest' ? 'regtest' : testNet) : 'mainnet';
@@ -75,7 +77,10 @@ export function ExposureTab() {
   const accept = (value: string) => {
     const p = parseInput(value);
     if (p.type === 'secret') {
+      // Preact skips the DOM write when state is unchanged, so clear the DOM directly.
+      if (inputRef.current) inputRef.current.value = '';
       setText('');
+      setRefusals((n) => n + 1);
       setSecret(p.secret);
       setReport(null);
       return;
@@ -164,6 +169,7 @@ export function ExposureTab() {
         <p class="muted">{t('input.help')}</p>
         <textarea
           id="input"
+          ref={inputRef}
           rows={4}
           spellcheck={false}
           autocomplete="off"
@@ -202,7 +208,7 @@ export function ExposureTab() {
         <p class="small muted" id="input-shortcut">{t('input.shortcut')}</p>
 
         {secret && (
-          <div class="alert danger" role="alert">
+          <div class="alert danger" role="alert" key={refusals}>
             <strong>{t('secret.title')}</strong>
             <p>{t(`secret.${secret}`)}</p>
             <p class="small">{t('secret.advice')}</p>

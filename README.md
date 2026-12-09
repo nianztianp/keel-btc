@@ -30,7 +30,7 @@ Single-address checkers already exist. Keel covers the step after "am I exposed?
 
 ## Use it
 
-**Web app.** Download `keel.html` from the [latest release](../../releases), check its SHA-256 against `SHA256SUMS`, and open it. It is one self-contained file with a strict Content-Security-Policy, and it works offline. Releases are built by GitHub Actions from the tagged commit; CI also checks that two consecutive builds of the web app are byte-identical, so you can rebuild it yourself and compare hashes (`pnpm install --frozen-lockfile && pnpm build && sha256sum packages/web/dist/index.html`).
+**Web app.** Download `keel.html` from the [latest release](../../releases), check its SHA-256 against `SHA256SUMS`, and open it. It is one self-contained file with a strict Content-Security-Policy, and it works offline. Releases are built by GitHub Actions from the tagged commit. CI checks that two consecutive builds of the web app on the same runner give byte-identical output. Reproducibility across different machines is a goal, supported by a pinned lockfile, but it is not guaranteed or checked; you can try it yourself and compare hashes (`pnpm install --frozen-lockfile && pnpm build && sha256sum packages/web/dist/index.html`).
 
 **Using your own node from the downloaded page.** A page opened from disk (`file://`) sends the request origin `null`, and most Esplora/mempool servers do not allow that origin by default. If lookups fail with a network error, either allow cross-origin requests on your node (for example `Access-Control-Allow-Origin: *` on your reverse proxy, which is harmless for a read-only public-data API on your own network), or use the CLI, which is not subject to CORS.
 
@@ -75,6 +75,8 @@ Percentages in loan options are written `50` or `50%`. A bare number of 1.5 or l
 | `2` | bad input or options (unknown network or type, ambiguous percentage, unreadable file, no backend chosen) |
 | `3` | a seed, private key or similar secret was refused |
 | `4` | scan finished and **exposed coins were found** |
+
+A partial result (aggregated rows for addresses with very many coins, or a script limit reached) does not change the exit code: it is `0` or `4` depending on what was found so far, and the report says "partial".
 
 If you typed a secret on the command line it may be in your shell history. Keel reminds you when it refuses one.
 
@@ -121,7 +123,7 @@ Bitcoin primitives come from the audited [`@scure`](https://github.com/paulmillr
 - **No secrets, ever.** BIP-39 seed phrases (all ten wordlists, separated any way, with a few typos, also when mixed with other text or addresses), SLIP-39 shares (20 or 33 words), WIF and mini private keys, xprv/zprv (even with a bad checksum, or split over lines or groups), and bare 64-digit or 128-digit hex keys are refused and cleared before anything else happens. Old Electrum-format seeds (a different wordlist) are not recognised. Unrecognised tokens and parts of the input are never echoed back, not even in error messages.
 - **No backend.** The web app is static. The only network requests are the lookups to the backend you choose. There are no analytics, no cookies and no remote fonts. Your language and backend choice are kept in `localStorage`; your input is not.
 - **Explicit backend choice.** Own node first, then Tor, then clearnet only after a warning (and a checkbox for wallet-level scans).
-- **Strict CSP.** The built page allows only its own hashed inline script and style, and network access only for lookups.
+- **Strict CSP.** Scripts and style elements must match the page's own hashes, and network access is allowed only for lookups. Inline style *attributes* are permitted (`style-src-attr 'unsafe-inline'`), which the page uses for bar widths; they cannot run script.
 
 See [docs/threat-model.md](docs/threat-model.md) and [SECURITY.md](SECURITY.md).
 
