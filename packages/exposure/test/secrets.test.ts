@@ -250,6 +250,15 @@ describe('secret refusal: more shapes', () => {
     expect(detectSecret(groups(WIF, 5).join(' '))).toBe('wif');
     expect(detectSecret(groups(WIFC, 8).join('\n'))).toBe('wif');
   });
+  it('a WIF split in groups of 4 is still a wif', () => {
+    const groups = (s: string, n: number) => s.match(new RegExp(`.{1,${n}}`, 'g'))!;
+    expect(detectSecret(groups(WIF, 4).join(' '))).toBe('wif');
+  });
+  it('a seed phrase next to an address is a mnemonic, not a rejoined wif', () => {
+    const words = Array(23).fill('abandon').concat('art').join(' ');
+    const input = `address,note\nbc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq,cold\n3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy,${words}`;
+    expect(detectSecret(input)).toBe('mnemonic');
+  });
 });
 
 describe('never echoes input fragments', () => {

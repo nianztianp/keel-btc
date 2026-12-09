@@ -109,6 +109,8 @@ function joinedKeyKind(text: string): SecretKind | undefined {
       for (let j = i; j < toks.length && acc.length <= 115; j++) {
         acc += toks[j];
         if (j === i) continue;
+        // Real xprv/WIF always mix digits and letters; a run of plain lowercase words is a seed phrase.
+        if (!/[A-Z0-9]/.test(acc)) continue;
         if (isXprvLike(acc)) return 'xprv';
         if (isWifLike(acc)) return 'wif';
       }
@@ -124,7 +126,7 @@ function keyTokenKind(text: string): SecretKind | undefined {
     if (isWifLike(t)) return 'wif';
     if (isMiniKey(t)) return 'wif';
   }
-  return joinedKeyKind(text);
+  return undefined;
 }
 
 /**
@@ -307,7 +309,7 @@ const HASHY_KEYS = new Set([
 ]);
 
 function plain(text: string): SecretKind | undefined {
-  return keyTokenKind(text) ?? hexKind(text) ?? mnemonicKind(text);
+  return keyTokenKind(text) ?? hexKind(text) ?? mnemonicKind(text) ?? joinedKeyKind(text);
 }
 
 function scanJson(value: unknown, strings: string[]): SecretKind | undefined {
@@ -338,7 +340,7 @@ function scanJson(value: unknown, strings: string[]): SecretKind | undefined {
 
 /** Values under id/script keys: only private-key shapes matter there. */
 function hashyValue(v: unknown): SecretKind | undefined {
-  if (typeof v === 'string') return keyTokenKind(v);
+  if (typeof v === 'string') return keyTokenKind(v) ?? joinedKeyKind(v);
   if (Array.isArray(v)) for (const x of v) if (hashyValue(x)) return hashyValue(x);
   return undefined;
 }
