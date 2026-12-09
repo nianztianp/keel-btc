@@ -1,7 +1,7 @@
 export * from './types.ts';
 export { parseInput, MAX_ITEMS, type ParsedInput, type ParseErrorCode, type Outpoint, type OfflineUtxo } from './parse.ts';
 export { detectSecret, type SecretKind } from './secrets.ts';
-export { parseDescriptor, deriveScript, DescriptorError, type Descriptor } from './descriptor.ts';
+export { parseDescriptor, deriveScript, chainLabelName, DescriptorError, type Descriptor } from './descriptor.ts';
 export { descriptorChecksum } from './checksum.ts';
 export { parseExtendedKey, looksLikeXpub, type ExtendedKey } from './xpub.ts';
 export { classify, RULES, RULES_VERSION, type Rule, type Classification } from './classify.ts';
@@ -9,5 +9,6 @@ export { scan, buildReport, descriptorsForXpub, ScanError, type ScanOptions, typ
 export { BackendError, type Backend, type OutputInfo } from './backend.ts';
 export { createEsploraBackend, normalizeBaseUrl, PUBLIC_ESPLORA, type EsploraOptions } from './esplora.ts';
 export { createFixtureBackend, type FixtureData, type FixtureScript } from './offline.ts';
+export { siblingScripts, type Siblings } from './siblings.ts';
 export { addressNetwork, addressToScript, scriptToAddress, scriptHash, kindOfScript } from './script.ts';
 export { formatBtc, reportToCsv } from './format.ts';

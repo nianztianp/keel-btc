@@ -19,14 +19,16 @@ Single-address checkers already exist. Keel covers the step after "am I exposed?
 |---|---|---|
 | Whole wallet (xpub / descriptor, receive + change, gap limit) | rarely | ✓ derived locally |
 | Privacy | you paste your xpub into their server | no server; your node, Tor, or offline |
-| Exposure beyond address format (reuse after spend, spent multisig, Taproot, shared xpub) | format only | ✓ per-coin reason **and** the txid that revealed the key |
-| Seed / private-key paste protection | – | refused and cleared (EN, JA, ZH, KO, ES wordlists) |
+| Exposure beyond address format (reuse after spend, same key in another address type, spent multisig, Taproot, shared xpub) | format only | ✓ per-coin reason **and**, where Keel can find it, a transaction that revealed the key |
+| Seed / private-key paste protection | – | refused and cleared (all ten BIP-39 wordlists, typo-tolerant) |
 | What to do next | a score | plain-language next steps; migration planner in v0.2 |
 | Languages | English | English, 繁體中文, 日本語 |
 
 ## Use it
 
-**Web app.** Download `keel.html` from the [latest release](../../releases), check its SHA-256 against `SHA256SUMS`, and open it. It is one self-contained file with a strict Content-Security-Policy, and it works offline.
+**Web app.** Download `keel.html` from the [latest release](../../releases), check its SHA-256 against `SHA256SUMS`, and open it. It is one self-contained file with a strict Content-Security-Policy, and it works offline. Releases are built by GitHub Actions from the tagged commit; CI also checks that two consecutive builds of the web app are byte-identical, so you can rebuild it yourself and compare hashes (`pnpm install --frozen-lockfile && pnpm build && sha256sum packages/web/dist/index.html`).
+
+**Using your own node from the downloaded page.** A page opened from disk (`file://`) sends the request origin `null`, and most Esplora/mempool servers do not allow that origin by default. If lookups fail with a network error, either allow cross-origin requests on your node (for example `Access-Control-Allow-Origin: *` on your reverse proxy, which is harmless for a read-only public-data API on your own network), or use the CLI, which is not subject to CORS.
 
 **From source:**
 
@@ -37,7 +39,7 @@ pnpm test
 pnpm dev              # web app with hot reload
 ```
 
-**CLI:**
+**CLI** (`node keel.js …` from the release, or `pnpm keel …` from source; `keel` below stands for either):
 
 ```sh
 # your own node (best): Umbrel / Start9 / any Esplora or mempool backend
@@ -56,7 +58,21 @@ keel loan --collateral 1.5 --loan 40000 --price 42000 --target 50 --call 70 --li
 keel loan --preset trump-media-blockchain-com --lang ja
 ```
 
-Keel never picks a public server for you. Without `--backend`, `KEEL_ESPLORA`, `--onion` or `--public`, it stops and asks.
+Keel never picks a public server for you. Without `--backend`, `KEEL_ESPLORA`, `--onion` or `--public`, it stops and asks. (`--public` is not available for regtest.)
+
+Percentages in loan options are written `50` or `50%`. A bare number of 1.5 or less (`0.5`) is ambiguous and is refused rather than guessed.
+
+**Exit codes**
+
+| Code | Meaning |
+|---|---|
+| `0` | scan finished and no exposed coins were found (or a loan calculation succeeded) |
+| `1` | error: lookup failed, rate-limited, network problem |
+| `2` | bad input or options (unknown network or type, ambiguous percentage, unreadable file, no backend chosen) |
+| `3` | a seed, private key or similar secret was refused |
+| `4` | scan finished and **exposed coins were found** |
+
+If you typed a secret on the command line it may be in your shell history. Keel reminds you when it refuses one.
 
 ## What counts as exposed
 
@@ -68,9 +84,23 @@ A coin is **exposed at rest** when the public key that controls it is already vi
 | `P2TR_KEYPATH` | Taproot `bc1p…` | always (even for script-path-only wallets) |
 | `REUSE_SPENT` | P2PKH, P2WPKH, P2SH-P2WPKH | anything was ever spent from the address |
 | `SCRIPT_REVEALED` | P2SH, P2WSH (multisig) | anything was ever spent from the script |
+| `KEY_SPENT_ELSEWHERE` | P2PKH, P2WPKH, P2SH-P2WPKH | the same key was spent from in another address type, or was ever paid to as a bare public key (P2PK) |
 | `XPUB_SHARED` | any | you say the xpub was given to a service |
 | `HIDDEN` | hashed types never spent from | not exposed |
 
+**Same key, other address types.** A wallet that once used a key as a legacy `1…` address and now holds coins at the `bc1q…` form of the same key is exposed too. For every used single-key script Keel also looks up the other two hashed forms (and, when it derived the key itself from an xpub or descriptor, the bare P2PK form) and applies `KEY_SPENT_ELSEWHERE` if any of them revealed the key. These are two or three extra lookups per address with coins, and they count toward "addresses checked". From a plain address Keel cannot know the public key, so it cannot check the P2PK form; such results carry a note saying so.
+
+**Addresses with very many coins.** Some servers refuse to list the coins of an address with thousands of UTXOs. Keel then uses the address totals (received minus spent) and shows **one aggregated row** for the address, classified like any other and marked in the report; the result is flagged as partial and Keel suggests using your own node.
+
+## Limits
+
+Keel is honest about what it does not see:
+
+- **Taproot script trees.** `tr(KEY,{…})` with a script tree is not supported. Export a descriptor of the key path only (`tr(KEY)`) or use an address list. Taproot outputs are reported as exposed either way.
+- **Miniscript.** Only `pk`, `pkh`, `wpkh`, `tr(KEY)`, `multi`, `sortedmulti`, `sh`, `wsh`, `addr` and `raw` are understood.
+- **Multisig cosigner reuse.** A cosigner key revealed in one multisig is also exposed in another that reuses it. Keel cannot see your cosigners' other scripts.
+- **Backends.** Keel trusts the backend's history. A malicious or incomplete server can hide spends; your own node is the reference.
+- **Partial results.** If a script limit (`--gap`, 5000 scripts) or a server refusal stops the scan early, the report says so (`partial`).
 ## Packages
 
 | Package | What |
@@ -84,7 +114,7 @@ Bitcoin primitives come from the audited [`@scure`](https://github.com/paulmillr
 
 ## Privacy and security
 
-- **No secrets, ever.** Seed phrases (English, Japanese, Chinese, Korean, Spanish), WIF keys, xprv/zprv and bare hex keys are refused and cleared before anything else happens.
+- **No secrets, ever.** Seed phrases (all ten BIP-39 wordlists, separated any way, with a few typos), WIF and mini private keys, xprv/zprv (even with a bad checksum) and bare 64-digit hex keys are refused and cleared before anything else happens. Unrecognised tokens are never echoed back.
 - **No backend.** The web app is static. The only network requests are the lookups to the backend you choose. There are no analytics, no cookies and no remote fonts. Your language and backend choice are kept in `localStorage`; your input is not.
 - **Explicit backend choice.** Own node first, then Tor, then clearnet only after a warning (and a checkbox for wallet-level scans).
 - **Strict CSP.** The built page allows only its own hashed inline script and style, and network access only for lookups.

@@ -10,9 +10,9 @@
 | Adversary | Risk | Mitigation |
 |---|---|---|
 | Public block explorer | Links every address of a wallet to one IP when an xpub is scanned | Default to own node; Tor option; clearnet needs an explicit acknowledgement for wallet scans; CLI never picks a server |
-| Keel's host / CDN | Serves modified JS that exfiltrates input | Single-file release with published SHA-256; run it from disk; reproducible build |
+| Keel's host / CDN | Serves modified JS that exfiltrates input | Single-file release with published SHA-256, built by GitHub Actions from the tag; run it from disk; CI checks that two builds of the web app are byte-identical, so anyone can rebuild and compare |
 | Injected script (XSS) | Reads the textarea | No HTML injection paths (Preact escapes text); strict CSP with hashed inline script/style, `default-src 'none'`, `form-action 'none'` |
-| User mistake | Pastes a seed into a tool | Seeds, WIF, xprv and hex keys refused before parsing; textarea cleared; CLI exits 3 without echoing |
+| User mistake | Pastes a seed into a tool | Seeds (ten wordlists, any separator, typos tolerated), WIF, mini keys, xprv (even with a bad checksum) and hex keys refused before parsing; textarea cleared; CLI exits 3 without echoing. Unrecognised tokens are never shown, only counted |
 | Shoulder surfing / exports | Report files contain addresses | Exports happen only on click; filenames contain no addresses |
 | Malicious backend | Lies about history | Out of scope; use your own node. Keel reports the backend used in every report |
 

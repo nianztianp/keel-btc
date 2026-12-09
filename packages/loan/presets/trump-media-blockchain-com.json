@@ -4,37 +4,45 @@
   "kind": "worked-example",
   "currency": "USD",
   "loan": 200000000,
-  "collateralBtc": 4504.505,
-  "price": 60000,
+  "collateralBtc": 4507.51,
+  "price": 59960,
   "targetLtv": 0.74,
   "callLtv": null,
   "liquidationLtv": 0.87,
-  "cureHours": null,
-  "apr": null,
+  "cureHours": 12,
+  "apr": 0.0815,
   "estimates": [
     "collateralBtc",
     "price"
   ],
-  "notes": "Loan size, 74% opening LTV and 87% liquidation LTV are from the company's filing as reported. The margin-call LTV is redacted in the filing; Crypto Briefing describes 87% as the margin-call level instead. The BTC amount is not disclosed: about 4,504.5 BTC at about $60,000 reproduces the 74% opening LTV.",
+  "notes": "Terms from Trump Media's 8-K filed 2 December 2026 (Exhibit 10.2): a $200 million loan opening at 74% LTV, which is also the LTV a margin-call cure must restore; liquidation at 87% LTV, where the lender may sell collateral without a margin call first; interest at 8.15% a year; 12 hours to cure a margin call; prices from the CME CF Bitcoin Real Time Index. The margin-call LTV is redacted in the filing, so it is left blank here. The amount of BTC pledged is not stated: 4,507.51 BTC at about $59,960 (the BTC price at funding on 30 November 2026) reproduces the 74% opening LTV. Both the BTC amount and the price are estimates.",
   "sources": [
+    {
+      "label": "Pool Party Nodes",
+      "url": "https://poolpartynodes.com/learn/crypto-news/trump-media-margin-call-bitcoin-loan-december-5-2026"
+    },
+    {
+      "label": "Terrain Labs (filing summary)",
+      "url": "https://terrainlabs.ai/s/djt-trump-media-technology-group-corp-new-facility-ihbl"
+    },
+    {
+      "label": "edgeX",
+      "url": "https://pro.edgex.exchange/news/article/trump-media-25-million-margin-call-blockchain-com"
+    },
     {
       "label": "Bitcoin Magazine",
       "url": "https://bitcoinmagazine.com/news/trump-media-margin-call-bitcoin-loan"
-    },
-    {
-      "label": "Crypto Briefing",
-      "url": "https://cryptobriefing.com/trump-media-margin-call-bitcoin-loan/"
     }
   ],
   "reviewed": "2026-12-09",
   "i18n": {
     "ja": {
       "name": "Trump Media × Blockchain.com（2026年12月）",
-      "notes": "借入額、開始時 LTV 74%、強制清算 LTV 87% は、報道された同社の開示資料によります。マージンコールの LTV は開示資料で伏せられており、Crypto Briefing は 87% をマージンコールの水準と説明しています。担保の BTC 数量は非公表のため、約 60,000 ドルで約 4,504.5 BTC とすると開始時 LTV 74% が再現されます。"
+      "notes": "条件は Trump Media が 2026年12月2日に提出した 8-K（Exhibit 10.2）によります。借入額は2億ドル、開始時 LTV は74%（マージンコールを解消する際に戻すべき LTV でもあります）、強制清算は LTV 87%（貸し手はマージンコールなしで担保を売却できます）、金利は年8.15%、マージンコールへの対応期限は12時間、価格は CME CF Bitcoin Real Time Index を使用します。マージンコールの LTV は開示資料で伏せられているため、ここでは空欄にしています。担保の BTC 数量は非公表です。資金実行日（2026年11月30日）の BTC 価格 約59,960ドルで 4,507.51 BTC とすると開始時 LTV 74% が再現されます。BTC 数量と価格はどちらも推定値です。"
     },
     "zh-TW": {
       "name": "Trump Media × Blockchain.com（2026 年 12 月）",
-      "notes": "貸款金額、起始 LTV 74% 和強制平倉 LTV 87% 來自報導中引述的公司申報文件。追繳保證金的 LTV 在申報文件中被遮蔽；Crypto Briefing 則把 87% 描述為追繳水準。抵押的 BTC 數量未公開：以約 60,000 美元、約 4,504.5 BTC 計算，可重現 74% 的起始 LTV。"
+      "notes": "條件來自 Trump Media 於 2026 年 12 月 2 日提交的 8-K（Exhibit 10.2）：貸款 2 億美元，起始 LTV 為 74%（也是補繳保證金時須回到的 LTV）；強制平倉 LTV 為 87%（貸方可不經追繳直接出售抵押品）；年利率 8.15%；追繳保證金的補救期限為 12 小時；價格採用 CME CF Bitcoin Real Time Index。追繳保證金的 LTV 在申報文件中被遮蔽，因此這裡留空。抵押的 BTC 數量未公開：以資金撥付日（2026 年 11 月 30 日）約 59,960 美元的 BTC 價格計算，約 4,507.51 BTC 可重現 74% 的起始 LTV。BTC 數量與價格皆為估計值。"
     }
   }
 }

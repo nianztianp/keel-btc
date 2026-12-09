@@ -125,17 +125,52 @@ export function mnemonicTokens(text: string): string[] {
     .filter((t) => t && !/^\d+$/.test(t));
 }
 
+/** Edit distance, giving up (returning max+1) once it exceeds `max`. */
+function within(a: string, b: string, max: number): boolean {
+  if (Math.abs(a.length - b.length) > max) return false;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    let rowMin = i;
+    for (let j = 1; j <= b.length; j++) {
+      const v = Math.min(prev[j]! + 1, cur[j - 1]! + 1, prev[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+      cur.push(v);
+      if (v < rowMin) rowMin = v;
+    }
+    if (rowMin > max) return false;
+    prev = cur;
+  }
+  return prev[b.length]! <= max;
+}
+
+/** Could `t` be a mistyped seed word? Only for alphabetic tokens; CJK typos cannot be told from other text. */
+function looksMistyped(t: string, d: Set<string>): boolean {
+  if (t.length < 4 || !/^\p{Script=Latin}+$/u.test(t)) return false;
+  const max = t.length < 6 ? 1 : 2;
+  for (const w of d) if (within(t, w, max)) return true;
+  return false;
+}
+
 function mnemonicKind(text: string): SecretKind | undefined {
   const tokens = mnemonicTokens(text);
   if (tokens.length >= 8) {
     for (const d of dicts()) {
-      const hits = tokens.filter((t) => d.has(t) || d.has(stripMarks(t))).length;
+      const isHit = (t: string) => d.has(t) || d.has(stripMarks(t));
+      const hits = tokens.filter(isHit).length;
       if (hits < 8 || hits / tokens.length < 0.5) continue;
       // Prose is full of function words ("the", "is") that are not seed words; a seed with
       // typos is not. A stop word that is also a seed word ("and", "are") still counts as a hit.
-      const proseMisses = tokens.filter((t) => STOPWORDS.has(t) && !d.has(t) && !d.has(stripMarks(t))).length;
+      const proseMisses = tokens.filter((t) => STOPWORDS.has(t) && !isHit(t)).length;
       if (proseMisses / tokens.length >= 0.15) continue;
-      return 'mnemonic';
+      // The rest must look like typos of seed words. Addresses, labels and sentences do not,
+      // and a handful of stray tokens ("seed:", a label) is tolerated.
+      const allowed = Math.max(1, Math.floor(tokens.length * 0.15));
+      let unexplained = 0;
+      for (const t of tokens) {
+        if (isHit(t) || looksMistyped(t, d)) continue;
+        if (++unexplained > allowed) break;
+      }
+      if (unexplained <= allowed) return 'mnemonic';
     }
   }
   // Chinese mnemonics are often written without spaces.

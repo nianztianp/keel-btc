@@ -25,4 +25,4 @@ html = html.replace('__KEEL_CSP__', csp);
 writeFileSync(file, html);
 const sha = createHash('sha256').update(html, 'utf8').digest('hex');
 writeFileSync(new URL('../dist/SHA256SUMS', import.meta.url), `${sha}  keel.html\n`);
-console.log(`keel.html  ${(html.length / 1024).toFixed(0)} KiB  sha256 ${sha}`);
+console.log(`keel.html  ${(Buffer.byteLength(html, 'utf8') / 1024).toFixed(0)} KiB  sha256 ${sha}`);

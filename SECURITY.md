@@ -16,4 +16,4 @@ In scope:
 
 ## Verifying a release
 
-Each release publishes `keel.html` and `SHA256SUMS`. Rebuild from the tagged commit with `pnpm install --frozen-lockfile && pnpm build`, then compare the hash with `sha256sum packages/web/dist/index.html`.
+Each release publishes `keel.html`, `keel.js` (the CLI bundle) and `SHA256SUMS`, built by GitHub Actions from the tagged commit. Rebuild from the tagged commit with `pnpm install --frozen-lockfile && pnpm build`, then compare the hash with `sha256sum packages/web/dist/index.html`. CI checks that two consecutive builds produce the same bytes; a different toolchain or OS may still differ, in which case please open an issue with both hashes.

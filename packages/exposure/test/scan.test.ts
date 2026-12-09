@@ -12,6 +12,8 @@ import {
   scan,
   formatBtc,
   addressToScript,
+  siblingScripts,
+  kindOfScript,
 } from '../src/index.ts';
 
 const ZPUB84 = 'zpub6rFR7y4Q2AijBEqTUquhVz398htDFrtymD9xYYfG1m4wAcvPhXNfE3EfH1r1ADqtfSdVCToUG868RvUUkgDKf31mGDtKsAYz2oz2AGutZYs';
@@ -46,6 +48,15 @@ describe('rules', () => {
     const c = classify(kind, hist, declared);
     expect(c.ruleId).toBe(rule);
     expect(c.status).toBe(status);
+  });
+  it('KEY_SPENT_ELSEWHERE sits right after SCRIPT_REVEALED and needs a revealed sibling', () => {
+    const ids = RULES.map((r) => r.id);
+    expect(ids.indexOf('KEY_SPENT_ELSEWHERE')).toBe(ids.indexOf('SCRIPT_REVEALED') + 1);
+    expect(classify('p2wpkh', h(1), false, true)).toMatchObject({ ruleId: 'KEY_SPENT_ELSEWHERE', status: 'exposed', confidence: 'onchain' });
+    expect(classify('p2wpkh', h(1), false, false).ruleId).toBe('HIDDEN');
+    expect(classify('p2wpkh', h(2, 1), false, true).ruleId).toBe('REUSE_SPENT'); // own spend wins
+    expect(classify('p2wsh', h(1), false, true).ruleId).toBe('HIDDEN'); // not a single-key script
+    expect(classify('p2wpkh', h(1), true, true).notes).toContain('ALSO_DECLARED');
   });
   it('adds notes', () => {
     expect(classify('p2pkh', h(2, 0, 1)).notes).toContain('UNCONFIRMED_REVEAL');
@@ -163,5 +174,153 @@ describe('formatting', () => {
     expect(formatBtc(1)).toBe('0.00000001');
     expect(formatBtc(2_100_000_000_000_000)).toBe('21000000.00000000');
     expect(formatBtc(12_345_678_901)).toBe('123.45678901');
+  });
+});
+
+describe('same key, other address types (sibling scripts)', () => {
+  const derived = (i: number) => {
+    const [d] = descriptorsForXpub(parseExtendedKey(ZPUB84), ['p2wpkh']);
+    const x = deriveScript(d!, 0, i, 'mainnet');
+    return { scriptHex: hex.encode(x.script), kind: x.kind, pubkeyHex: hex.encode(x.pubkey!) };
+  };
+  const coin = { txid: T, vout: 0, value: 1_000_000, confirmed: true };
+
+  it('flags a coin whose key was already spent from as P2PKH (evidence included)', async () => {
+    const t = derived(0);
+    const sib = siblingScripts(t)!;
+    expect(sib.hashed.map((x) => x.kind).sort()).toEqual(['p2pkh', 'p2sh-p2wpkh']);
+    const p2pkh = sib.hashed.find((x) => x.kind === 'p2pkh')!.scriptHex;
+    const backend = createFixtureBackend({
+      scripts: {
+        [t.scriptHex]: { history: h(1), utxos: [coin] },
+        [p2pkh]: { history: h(2, 1), evidence: { txid: 'ee'.repeat(32), confirmed: true } },
+      },
+    });
+    const r = await scan(parseInput(ZPUB84), { backend, gapLimit: 3 });
+    expect(r.utxos).toHaveLength(1);
+    expect(r.utxos[0]).toMatchObject({ ruleId: 'KEY_SPENT_ELSEWHERE', status: 'exposed', confidence: 'onchain', evidence: { txid: 'ee'.repeat(32) } });
+    expect(r.utxos[0]!.notes).not.toContain('EVIDENCE_NOT_FOUND');
+  });
+
+  it('flags a coin whose key was paid to as a bare P2PK output', async () => {
+    const t = derived(0);
+    const p2pk = siblingScripts(t)!.p2pk!;
+    expect(p2pk.scriptHex).toBe(`21${t.pubkeyHex}ac`);
+    const backend = createFixtureBackend({
+      scripts: { [t.scriptHex]: { history: h(1), utxos: [coin] }, [p2pk.scriptHex]: { history: h(1) } },
+    });
+    const r = await scan(parseInput(ZPUB84), { backend, gapLimit: 3 });
+    expect(r.utxos[0]).toMatchObject({ ruleId: 'KEY_SPENT_ELSEWHERE', status: 'exposed' });
+    expect(r.utxos[0]!.notes).toContain('EVIDENCE_NOT_FOUND');
+  });
+
+  it('keeps a clean coin hidden, with no limited-check note when the key is known, and counts the lookups', async () => {
+    const t = derived(0);
+    const backend = createFixtureBackend({ scripts: { [t.scriptHex]: { history: h(1), utxos: [coin] } } });
+    const r = await scan(parseInput(ZPUB84), { backend, gapLimit: 3 });
+    expect(r.utxos[0]).toMatchObject({ ruleId: 'HIDDEN', status: 'hidden', notes: [] });
+    expect(r.scriptsChecked).toBe(4 + 3 + 3); // 4 receive (gap 3), 3 change, 3 sibling forms
+  });
+
+  it('does not look up siblings for scripts that are already exposed or hold nothing', async () => {
+    const t = derived(0);
+    const t1 = derived(1);
+    const backend = createFixtureBackend({
+      scripts: { [t.scriptHex]: { history: h(2, 1), utxos: [coin] }, [t1.scriptHex]: { history: h(2, 1) } },
+    });
+    const r = await scan(parseInput(ZPUB84), { backend, gapLimit: 3 });
+    expect(r.utxos[0]!.ruleId).toBe('REUSE_SPENT');
+    expect(r.scriptsChecked).toBe(5 + 3); // receive 0..4, change 0..2, no sibling lookups
+  });
+
+  it('for a plain address checks the hashed forms and says the P2PK form could not be checked', async () => {
+    const addr = 'bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu';
+    const script = hex.encode(addressToScript(addr, 'mainnet'));
+    const sib = siblingScripts({ scriptHex: script, kind: kindOfScript(hex.decode(script)) })!;
+    expect(sib.p2pk).toBeUndefined();
+    expect(sib.hashed.map((x) => x.kind).sort()).toEqual(['p2pkh', 'p2sh-p2wpkh']);
+    const clean = createFixtureBackend({ scripts: { [script]: { history: h(1), utxos: [coin] } } });
+    const r1 = await scan(parseInput(addr), { backend: clean });
+    expect(r1.utxos[0]).toMatchObject({ ruleId: 'HIDDEN', notes: ['SIBLING_CHECK_LIMITED'] });
+    const p2sh = sib.hashed.find((x) => x.kind === 'p2sh-p2wpkh')!.scriptHex;
+    const spent = createFixtureBackend({
+      scripts: { [script]: { history: h(1), utxos: [coin] }, [p2sh]: { history: h(2, 0, 1) } },
+    });
+    const r2 = await scan(parseInput(addr), { backend: spent });
+    expect(r2.utxos[0]).toMatchObject({ ruleId: 'KEY_SPENT_ELSEWHERE', status: 'exposed' });
+  });
+
+  it('a P2PKH address gets its P2WPKH sibling checked', async () => {
+    const addr = '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa';
+    const script = hex.encode(addressToScript(addr, 'mainnet'));
+    const sib = siblingScripts({ scriptHex: script, kind: 'p2pkh' })!;
+    const wpkh = sib.hashed.find((x) => x.kind === 'p2wpkh')!.scriptHex;
+    expect(wpkh).toBe('0014' + script.slice(6, 46));
+    const b = createFixtureBackend({ scripts: { [script]: { history: h(1), utxos: [coin] }, [wpkh]: { history: h(2, 1) } } });
+    const r = await scan(parseInput(addr), { backend: b });
+    expect(r.utxos[0]!.ruleId).toBe('KEY_SPENT_ELSEWHERE');
+  });
+});
+
+describe('addresses with too many UTXOs', () => {
+  const addr = '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa';
+  const script = hex.encode(addressToScript(addr, 'mainnet'));
+  const big = { txCount: 90_000, spentCount: 0, mempoolSpentCount: 0, fundedCount: 90_000, fundedSum: 7_200_000_000_000, spentSum: 1_500_000_000_000 };
+
+  it('reports one aggregated row (funded minus spent), keeps the warning and marks the report partial', async () => {
+    const backend = createFixtureBackend({ scripts: { [script]: { history: big, tooManyUtxos: true } } });
+    const r = await scan(parseInput(addr), { backend });
+    expect(r.utxos).toHaveLength(1);
+    expect(r.utxos[0]).toMatchObject({ txid: '', vout: -1, aggregated: true, value: 5_700_000_000_000, ruleId: 'HIDDEN' });
+    expect(r.utxos[0]!.notes).toContain('AGGREGATED');
+    expect(r.totals.sats).toBe(5_700_000_000_000);
+    expect(r.warnings).toContain(`too-many-utxos:${addr}`);
+    expect(r.partial).toBe(true);
+    const csv = reportToCsv(r).split('\n')[1]!.split(',');
+    expect(csv[5]).toBe(''); // txid
+    expect(csv[6]).toBe(''); // vout
+    expect(csv[csv.length - 1]).toContain('AGGREGATED');
+  });
+  it('classifies the aggregate normally (spent from → exposed)', async () => {
+    const backend = createFixtureBackend({
+      scripts: { [script]: { history: { ...big, spentCount: 4 }, tooManyUtxos: true, evidence: { txid: 'ab'.repeat(32), confirmed: true } } },
+    });
+    const r = await scan(parseInput(addr), { backend });
+    expect(r.utxos[0]).toMatchObject({ aggregated: true, ruleId: 'REUSE_SPENT', evidence: { txid: 'ab'.repeat(32) } });
+  });
+  it('without script totals it still warns and marks the report partial', async () => {
+    const backend = createFixtureBackend({
+      scripts: { [script]: { history: { txCount: 9, spentCount: 0, mempoolSpentCount: 0 }, tooManyUtxos: true } },
+    });
+    const r = await scan(parseInput(addr), { backend });
+    expect(r.utxos).toEqual([]);
+    expect(r.partial).toBe(true);
+    expect(r.warnings).toContain(`too-many-utxos:${addr}`);
+  });
+  it('a normal scan is not partial', async () => {
+    const r = await scan(parseInput(addr), { backend: createFixtureBackend({ scripts: {} }) });
+    expect(r.partial).toBe(false);
+  });
+});
+
+describe('addresses and outpoints on the same script', () => {
+  it('does not let an outpoint hide the other UTXOs of an address', async () => {
+    const addr = 'bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu';
+    const script = hex.encode(addressToScript(addr, 'mainnet'));
+    const other = 'cc'.repeat(32);
+    const backend = createFixtureBackend({
+      scripts: {
+        [script]: {
+          history: h(2),
+          utxos: [
+            { txid: T, vout: 0, value: 100, confirmed: true },
+            { txid: other, vout: 1, value: 200, confirmed: true },
+          ],
+        },
+      },
+      outputs: { [`${T}:0`]: { scriptHex: script, value: 100, spent: false, confirmed: true } },
+    });
+    const r = await scan(parseInput(`${addr}\n${T}:0`), { backend });
+    expect(r.utxos.map((u) => u.value).sort()).toEqual([100, 200]);
   });
 });

@@ -18,6 +18,10 @@ describe('loan math', () => {
     const p = PRESETS.find((x) => x.id === 'trump-media-blockchain-com')!;
     const r = computeLoan(p);
     expect(r.ltv).toBeCloseTo(0.74, 3);
+    expect(r.ltv).toBeLessThanOrEqual(0.74); // collateral is rounded up, never down
+    expect(p).toMatchObject({ price: 59960, collateralBtc: 4507.51, cureHours: 12, apr: 0.0815, callLtv: null, liquidationLtv: 0.87, targetLtv: 0.74, loan: 200_000_000 });
+    expect(p.estimates).toEqual(['collateralBtc', 'price']);
+    expect(p.notes).not.toMatch(/Crypto Briefing/);
     expect(r.dropToLiquidation).toBeCloseTo(1 - 74 / 87, 3); // ≈ 15%
     const after8 = topUpAt(p.loan, p.collateralBtc, p.price * 0.92, 0.74);
     expect(after8.repay / 1e6).toBeCloseTo(16.0, 0); // ≈ $16M cash

@@ -36,6 +36,24 @@ const nodeIo: Io = {
   isTTY: !!process.stdout.isTTY,
 };
 
+const NETWORKS = ['mainnet', 'testnet', 'signet', 'regtest'] as const;
+const TYPES = ['p2pkh', 'p2sh-p2wpkh', 'p2wpkh', 'p2tr'] as const;
+
+/**
+ * "50" or "50%" mean fifty percent. A bare value of 1.5 or less is ambiguous (0.5 could mean
+ * 0.5% or 50%), so it is refused instead of guessed. Returns a fraction, or an error detail.
+ */
+export function parsePct(raw: string, flag: string): { ok: true; value: number } | { ok: false; detail: string } {
+  const v = raw.trim();
+  const hasPct = v.endsWith('%');
+  const body = hasPct ? v.slice(0, -1).trim() : v;
+  const n = /^[+-]?(\d+\.?\d*|\.\d+)$/.test(body) ? Number(body) : NaN;
+  const detail = `--${flag} ${raw}`;
+  if (!Number.isFinite(n)) return { ok: false, detail };
+  if (!hasPct && n <= 1.5) return { ok: false, detail };
+  return { ok: true, value: n / 100 };
+}
+
 export async function main(argv: string[], io: Io = nodeIo): Promise<number> {
   let parsed;
   try {
@@ -78,6 +96,9 @@ export async function main(argv: string[], io: Io = nodeIo): Promise<number> {
   const color = io.isTTY && !o['no-color'] && !io.env.NO_COLOR;
   const c = (code: string, s: string) => (color ? `\x1b[${code}m${s}\x1b[0m` : s);
 
+  if (o.network !== undefined && !(NETWORKS as readonly string[]).includes(o.network)) return io.err(t('cli.badNetwork')), 2;
+  if (o.type?.some((x) => !(TYPES as readonly string[]).includes(x))) return io.err(t('cli.badType')), 2;
+
   if (o.version) return io.out(VERSION), 0;
   const [cmd, ...rest] = positionals;
   if (o.help || !cmd) return io.out(t('cli.help')), cmd || o.help ? 0 : 2;
@@ -96,12 +117,17 @@ export async function main(argv: string[], io: Io = nodeIo): Promise<number> {
 
   // ---- scan ----
   let text: string;
-  if (o.file) text = readFileSync(o.file, 'utf8');
-  else if (rest[0] === '-') text = io.stdin();
+  if (o.file) {
+    try {
+      text = readFileSync(o.file, 'utf8');
+    } catch (e) {
+      return io.err(t('cli.fileError', { detail: (e as Error).message })), 2;
+    }
+  } else if (rest[0] === '-') text = io.stdin();
   else text = rest.join('\n');
   const input = parseInput(text);
   if (input.type === 'empty') return io.err(t('cli.noInput')), 2;
-  if (input.type === 'secret') return io.err(`${t('secret.title')}\n${t(`secret.${input.secret}`)}`), 3;
+  if (input.type === 'secret') return io.err(`${t('secret.title')}\n${t(`secret.${input.secret}`)}\n${t('cli.historyWarn')}`), 3;
   if (input.type === 'error')
     return io.err(t(`error.${input.detail === 'one-xpub-at-a-time' ? 'one-xpub-at-a-time' : input.code}`, { detail: input.detail ?? '' })), 2;
 
@@ -110,7 +136,7 @@ export async function main(argv: string[], io: Io = nodeIo): Promise<number> {
     o.backend ??
     io.env.KEEL_ESPLORA ??
     (o.onion && network === 'mainnet' ? PUBLIC_ESPLORA.mainnet.onion : undefined) ??
-    (o.public
+    (o.public && network !== 'regtest'
       ? network === 'mainnet'
         ? PUBLIC_ESPLORA.mainnet.clearnet
         : network === 'signet'
@@ -136,15 +162,17 @@ export async function main(argv: string[], io: Io = nodeIo): Promise<number> {
     const cause = e instanceof ScanError ? e.cause : e;
     if (e instanceof ScanError && e.code === 'limit') io.err(t('scan.limit'));
     else if (cause instanceof BackendError && cause.code === 'rate-limited') io.err(t('scan.rateLimited'));
-    else if (cause instanceof BackendError && cause.code === 'network') io.err(t('scan.network'));
+    else if (cause instanceof BackendError && cause.code === 'network') io.err(t('scan.networkCli'));
     else io.err(t('scan.failed', { detail: (cause as Error)?.message ?? String(cause) }));
     return 1;
   }
   if (io.isTTY && !o.json && !o.csv) process.stderr.write('\r\x1b[K');
-  if (o.json) return io.out(JSON.stringify(report, null, 2)), 0;
-  if (o.csv) return io.out(reportToCsv(report).trimEnd()), 0;
+  // Exit code 4: exposed coins were found. 0: none.
+  const code = report.totals.exposedSats > 0 ? 4 : 0;
+  if (o.json) return io.out(JSON.stringify(report, null, 2)), code;
+  if (o.csv) return io.out(reportToCsv(report).trimEnd()), code;
   printReport(report, io, t, c);
-  return 0;
+  return code;
 }
 
 function printReport(r: Report, io: Io, t: ReturnType<typeof makeT>, c: (code: string, s: string) => string) {
@@ -163,7 +191,9 @@ function printReport(r: Report, io: Io, t: ReturnType<typeof makeT>, c: (code: s
     }
     io.out('');
     for (const u of r.utxos) {
-      const where = u.address ?? `${u.kind} ${u.txid}:${u.vout}`;
+      const where = u.aggregated
+        ? `${u.address ?? u.kind} (${t('result.aggregatedWhere')})`
+        : (u.address ?? `${u.kind} ${u.txid}:${u.vout}`);
       io.out(
         `${c(tone(u.status), t(`status.${u.status}`).padEnd(12))} ${formatBtc(u.value).padStart(18)}  ${where}${u.path ? ` (${u.path})` : ''}  ${t(`rule.${u.ruleId}.title`)}${u.evidence ? `  ← ${u.evidence.txid}` : ''}`,
       );
@@ -174,15 +204,24 @@ function printReport(r: Report, io: Io, t: ReturnType<typeof makeT>, c: (code: s
     const [code, ...detail] = w.split(':');
     io.out(c('33', t(`warning.${code}`, { detail: detail.join(':') })));
   }
+  if (r.partial) io.out(c('33', t('result.partial')));
+  if (r.utxos.some((u) => u.notes.includes('SIBLING_CHECK_LIMITED'))) io.out(c('90', t('note.SIBLING_CHECK_LIMITED')));
   io.out(
     c('90', `\n${t('result.meta', { checked: r.scriptsChecked, backend: r.backend.replace(/^Esplora /, ''), rules: r.rulesVersion, time: r.scannedAt })}`),
   );
-  io.out(c('90', t('next.calm')));
+  io.out(c('90', t(r.totals.exposedSats > 0 ? 'next.calmReuse' : 'next.calm')));
 }
 
 function runLoan(o: Record<string, unknown>, io: Io, t: ReturnType<typeof makeT>, c: (code: string, s: string) => string): number {
   const num = (v: unknown) => (v === undefined ? undefined : Number(String(v).replace(/[,_]/g, '')));
-  const pctv = (v: unknown) => (v === undefined ? undefined : Number(String(v).replace('%', '')) / 100);
+  const badPct: string[] = [];
+  const pctv = (v: unknown, flag: string) => {
+    if (v === undefined) return undefined;
+    const r = parsePct(String(v), flag);
+    if (r.ok) return r.value;
+    badPct.push(r.detail);
+    return undefined;
+  };
   let base: Partial<LoanInput> & { currency?: string } = {};
   if (o.preset) {
     const p = PRESETS.find((x) => x.id === o.preset);
@@ -193,12 +232,13 @@ function runLoan(o: Record<string, unknown>, io: Io, t: ReturnType<typeof makeT>
     collateralBtc: num(o.collateral) ?? base.collateralBtc,
     loan: num(o.loan) ?? base.loan,
     price: num(o.price) ?? base.price,
-    targetLtv: pctv(o.target) ?? base.targetLtv,
-    callLtv: o.call === undefined ? (base.callLtv ?? null) : o.call === '' ? null : pctv(o.call)!,
-    liquidationLtv: pctv(o.liquidation) ?? base.liquidationLtv,
+    targetLtv: pctv(o.target, 'target') ?? base.targetLtv,
+    callLtv: o.call === undefined ? (base.callLtv ?? null) : o.call === '' ? null : (pctv(o.call, 'call') ?? null),
+    liquidationLtv: pctv(o.liquidation, 'liquidation') ?? base.liquidationLtv,
     cureHours: num(o.cure) ?? base.cureHours ?? null,
-    apr: pctv(o.apr) ?? base.apr ?? null,
+    apr: pctv(o.apr, 'apr') ?? base.apr ?? null,
   };
+  if (badPct.length) return io.err(badPct.map((detail) => t('cli.badPct', { detail })).join('\n')), 2;
   const missing = (['collateralBtc', 'loan', 'price', 'targetLtv', 'liquidationLtv'] as const).filter((k) => input[k] === undefined);
   if (missing.length) return io.err(t('cli.missingLoan', { list: missing.join(', ') })), 2;
   const errs = validateLoan(input as LoanInput);
@@ -227,7 +267,7 @@ function runLoan(o: Record<string, unknown>, io: Io, t: ReturnType<typeof makeT>
   );
   if (r.topUpAtCall && r.status === 'ok')
     io.out(`${t('loan.topUpAtCall', { target })}: ${t('loan.repayOr', { cash: fmt(r.topUpAtCall.repay, true), btc: btc(r.topUpAtCall.addBtc) })}`);
-  if (r.cureDeadline) io.out(t('loan.cureBy', { time: r.cureDeadline.toLocaleString() }));
+  if (r.cureDeadline && r.status !== 'ok') io.out(t('loan.cureBy', { time: r.cureDeadline.toLocaleString() }));
   io.out(`\n${c('1', t('loan.table.title'))}`);
   for (const d of r.drops)
     io.out(
