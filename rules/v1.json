@@ -1,0 +1,70 @@
+{
+  "$comment": "Keel exposure rules. Evaluated in order; the first matching rule wins. Reviewed like code: every change needs a fixture in packages/exposure/test and a note in docs/exposure-model.md.",
+  "version": 1,
+  "rules": [
+    {
+      "id": "P2PK",
+      "status": "exposed",
+      "confidence": "onchain",
+      "when": "always",
+      "scriptTypes": ["p2pk", "p2ms"],
+      "why": "The public key is written in the output itself."
+    },
+    {
+      "id": "P2TR_KEYPATH",
+      "status": "exposed",
+      "confidence": "onchain",
+      "when": "always",
+      "scriptTypes": ["p2tr"],
+      "why": "The tweaked x-only public key is the output program. Anyone who can solve its discrete log can key-path spend, even if the coins were meant for script-path spending."
+    },
+    {
+      "id": "REUSE_SPENT",
+      "status": "exposed",
+      "confidence": "onchain",
+      "when": "spentBefore",
+      "scriptTypes": ["p2pkh", "p2wpkh", "p2sh-p2wpkh"],
+      "why": "An earlier spend from the same address published the public key; coins still there share it."
+    },
+    {
+      "id": "SCRIPT_REVEALED",
+      "status": "exposed",
+      "confidence": "onchain",
+      "when": "spentBefore",
+      "scriptTypes": ["p2sh", "p2wsh", "p2sh-p2wsh"],
+      "why": "An earlier spend from the same script published the script and every public key in it."
+    },
+    {
+      "id": "XPUB_SHARED",
+      "status": "exposed",
+      "confidence": "declared",
+      "when": "declared",
+      "scriptTypes": ["*"],
+      "why": "The user says this xpub was given to a service. Every key derived from it is known off-chain."
+    },
+    {
+      "id": "NONSTANDARD",
+      "status": "unknown",
+      "confidence": "none",
+      "when": "always",
+      "scriptTypes": ["p2a", "op_return", "unknown"],
+      "why": "Not a standard key-locked output; Keel does not classify it."
+    },
+    {
+      "id": "UNCHECKED",
+      "status": "unknown",
+      "confidence": "none",
+      "when": "historyUnavailable",
+      "scriptTypes": ["*"],
+      "why": "Only a hash of the key is in the output, but spend history was not checked (offline import)."
+    },
+    {
+      "id": "HIDDEN",
+      "status": "hidden",
+      "confidence": "onchain",
+      "when": "otherwise",
+      "scriptTypes": ["*"],
+      "why": "Only a hash of the key (or script) is public, and nothing has been spent from it."
+    }
+  ]
+}

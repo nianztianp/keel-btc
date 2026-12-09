@@ -1,0 +1,35 @@
+{
+  "id": "typical-50-70-80",
+  "name": "Typical retail terms (50 / 70 / 80%)",
+  "kind": "example",
+  "currency": "USD",
+  "loan": 21000,
+  "collateralBtc": 1,
+  "price": 42000,
+  "targetLtv": 0.5,
+  "callLtv": 0.7,
+  "liquidationLtv": 0.8,
+  "cureHours": null,
+  "apr": 0.12,
+  "estimates": [
+    "apr"
+  ],
+  "notes": "A common retail structure, used by several lenders. Some treat 70% and 75% as warnings rather than a formal margin call. This is an example, not any lender's contract: copy the numbers from your own loan agreement.",
+  "sources": [
+    {
+      "label": "CryptoSlate: Ledn loan review",
+      "url": "https://cryptoslate.com/crypto-loans/ledn-loan-review/"
+    }
+  ],
+  "reviewed": "2026-12-09",
+  "i18n": {
+    "ja": {
+      "name": "一般的な個人向け条件（50 / 70 / 80%）",
+      "notes": "複数の貸し手で見られる一般的な個人向けの条件です。70% と 75% を正式なマージンコールではなく警告として扱う貸し手もあります。特定の貸し手の契約ではないので、ご自身のローン契約書の数値を入力してください。"
+    },
+    "zh-TW": {
+      "name": "常見的個人貸款條件（50 / 70 / 80%）",
+      "notes": "多家貸方採用的常見個人貸款結構。有些貸方把 70% 和 75% 當作警示，而非正式的追繳通知。這只是範例，不是任何貸方的合約，請填入你自己貸款合約上的數字。"
+    }
+  }
+}

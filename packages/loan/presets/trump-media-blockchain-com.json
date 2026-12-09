@@ -1,0 +1,40 @@
+{
+  "id": "trump-media-blockchain-com",
+  "name": "Trump Media × Blockchain.com (Dec 2026)",
+  "kind": "worked-example",
+  "currency": "USD",
+  "loan": 200000000,
+  "collateralBtc": 4504.505,
+  "price": 60000,
+  "targetLtv": 0.74,
+  "callLtv": null,
+  "liquidationLtv": 0.87,
+  "cureHours": null,
+  "apr": null,
+  "estimates": [
+    "collateralBtc",
+    "price"
+  ],
+  "notes": "Loan size, 74% opening LTV and 87% liquidation LTV are from the company's filing as reported. The margin-call LTV is redacted in the filing; Crypto Briefing describes 87% as the margin-call level instead. The BTC amount is not disclosed: about 4,504.5 BTC at about $60,000 reproduces the 74% opening LTV.",
+  "sources": [
+    {
+      "label": "Bitcoin Magazine",
+      "url": "https://bitcoinmagazine.com/news/trump-media-margin-call-bitcoin-loan"
+    },
+    {
+      "label": "Crypto Briefing",
+      "url": "https://cryptobriefing.com/trump-media-margin-call-bitcoin-loan/"
+    }
+  ],
+  "reviewed": "2026-12-09",
+  "i18n": {
+    "ja": {
+      "name": "Trump Media × Blockchain.com（2026年12月）",
+      "notes": "借入額、開始時 LTV 74%、強制清算 LTV 87% は、報道された同社の開示資料によります。マージンコールの LTV は開示資料で伏せられており、Crypto Briefing は 87% をマージンコールの水準と説明しています。担保の BTC 数量は非公表のため、約 60,000 ドルで約 4,504.5 BTC とすると開始時 LTV 74% が再現されます。"
+    },
+    "zh-TW": {
+      "name": "Trump Media × Blockchain.com（2026 年 12 月）",
+      "notes": "貸款金額、起始 LTV 74% 和強制平倉 LTV 87% 來自報導中引述的公司申報文件。追繳保證金的 LTV 在申報文件中被遮蔽；Crypto Briefing 則把 87% 描述為追繳水準。抵押的 BTC 數量未公開：以約 60,000 美元、約 4,504.5 BTC 計算，可重現 74% 的起始 LTV。"
+    }
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "name": "@keel-btc/cli",
+  "version": "0.1.0",
+  "description": "keel: private Bitcoin quantum exposure scanner and loan margin-call calculator for the terminal",
+  "license": "MIT",
+  "type": "module",
+  "bin": { "keel": "./dist/keel.js" },
+  "files": ["dist"],
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@keel-btc/exposure": "workspace:*",
+    "@keel-btc/loan": "workspace:*"
+  },
+  "devDependencies": { "esbuild": "^0.28.0" }
+}
