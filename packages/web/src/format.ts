@@ -57,8 +57,7 @@ export function download(name: string, mime: string, body: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/** BTC amount for a suggested top-up: rounded UP to whole satoshis, trailing zeros trimmed, at least 2 decimals. */
+/** BTC amount for a suggested top-up: rounded UP to whole satoshis, shown like the CLI (8 decimals). */
 export function btcTopUp(btc: number): string {
-  if (!(btc > 0)) return '0.00';
-  return btcShort(btcUp(btc));
+  return formatBtc(btc > 0 ? btcUp(btc) : 0);
 }

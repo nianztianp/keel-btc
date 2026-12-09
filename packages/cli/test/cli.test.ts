@@ -144,3 +144,19 @@ describe('keel CLI', () => {
     expect(call.out.join('\n')).toMatch(/you would have until/);
   });
 });
+
+describe('keel CLI messages', () => {
+  it('names CLI flags for missing loan input', async () => {
+    const { x, err } = io();
+    expect(await main(['loan', '--collateral', '1'], x)).toBe(2);
+    expect(err.join()).toContain('--loan, --price, --target, --liquidation');
+    expect(err.join()).not.toMatch(/targetLtv|liquidationLtv/);
+  });
+  it('explains raw public keys without echoing them', async () => {
+    const { x, err } = io();
+    const k = '02' + '11'.repeat(32);
+    expect(await main(['scan', k, '--backend', 'http://localhost:1'], x)).toBe(2);
+    expect(err.join()).toMatch(/wpkh\(/);
+    expect(err.join()).not.toContain(k);
+  });
+});

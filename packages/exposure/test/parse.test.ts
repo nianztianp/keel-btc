@@ -78,3 +78,18 @@ describe('parseInput', () => {
     expect(parseInput('')).toEqual({ type: 'empty' });
   });
 });
+
+describe('raw public keys', () => {
+  const k33 = '02' + '11'.repeat(32);
+  const k65 = '04' + '22'.repeat(64);
+  it('gets a specific error, without echoing the key', () => {
+    for (const k of [k33, '03' + 'ab'.repeat(32), k65]) {
+      const r = parseInput(k);
+      expect(r).toEqual({ type: 'error', code: 'raw-pubkey' });
+    }
+  });
+  it('is accepted when wrapped in a descriptor', () => {
+    expect(parseInput(`wpkh(${k33})`)).toMatchObject({ type: 'descriptors' });
+    expect(parseInput(`pkh(${k33})`)).toMatchObject({ type: 'descriptors' });
+  });
+});

@@ -241,8 +241,9 @@ function runLoan(o: Record<string, unknown>, io: Io, t: ReturnType<typeof makeT>
     apr: pctv(o.apr, 'apr') ?? base.apr ?? null,
   };
   if (badPct.length) return io.err(badPct.map((detail) => t('cli.badPct', { detail })).join('\n')), 2;
-  const missing = (['collateralBtc', 'loan', 'price', 'targetLtv', 'liquidationLtv'] as const).filter((k) => input[k] === undefined);
-  if (missing.length) return io.err(t('cli.missingLoan', { list: missing.join(', ') })), 2;
+  const flagOf = { collateralBtc: '--collateral', loan: '--loan', price: '--price', targetLtv: '--target', liquidationLtv: '--liquidation' } as const;
+  const missing = (Object.keys(flagOf) as (keyof typeof flagOf)[]).filter((k) => input[k] === undefined);
+  if (missing.length) return io.err(t('cli.missingLoan', { list: missing.map((k) => flagOf[k]).join(', ') })), 2;
   const errs = validateLoan(input as LoanInput);
   if (errs.length) return io.err(errs.map((e) => t(`loan.err.${e}`)).join('\n')), 2;
   const r = computeLoan(input as LoanInput);

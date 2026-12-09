@@ -22,6 +22,7 @@ export type ParseErrorCode =
   | 'mixed-networks'
   | 'multisig-xpub'
   | 'bad-xpub'
+  | 'raw-pubkey'
   | 'descriptor'
   | 'too-many'
   | 'bad-json';
@@ -180,6 +181,8 @@ function parseInputUnsafe(text: string): ParsedInput {
     }
     const n = addressNetwork(tok);
     if (!n) {
+      // A bare public key is not an address: say so (never echo it) and point to descriptors.
+      if (/^(0[23][0-9a-fA-F]{64}|04[0-9a-fA-F]{128})$/.test(tok)) return { type: 'error', code: 'raw-pubkey' };
       if (looksLikeXpub(tok)) return { type: 'error', code: 'unrecognized', detail: 'one-xpub-at-a-time' };
       ignored.push(tok);
       continue;
