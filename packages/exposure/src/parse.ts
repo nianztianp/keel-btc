@@ -30,7 +30,17 @@ export type ParsedInput =
   | { type: 'empty' }
   | { type: 'secret'; secret: SecretKind }
   | { type: 'error'; code: ParseErrorCode; detail?: string }
-  | { type: 'items'; network: Network; addresses: string[]; outpoints: Outpoint[]; ignored: string[] }
+  | {
+      type: 'items';
+      network: Network;
+      addresses: string[];
+      outpoints: Outpoint[];
+      /**
+       * Tokens that were not addresses or outpoints. UIs MUST show only the count, never the
+       * tokens: an ignored token could be a fragment of a secret.
+       */
+      ignored: string[];
+    }
   | { type: 'xpub'; network: Network; key: ExtendedKey }
   | { type: 'descriptors'; network: Network; descriptors: Descriptor[] }
   | { type: 'listunspent'; network: Network; utxos: OfflineUtxo[] };
@@ -105,8 +115,7 @@ function parseJson(text: string): ParsedInput | undefined {
 export function parseInput(text: string): ParsedInput {
   const t = text.trim();
   if (!t) return { type: 'empty' };
-  const structured = t.startsWith('{') || t.startsWith('[') || t.split(/\r?\n/).some(looksLikeDescriptor);
-  const secret = detectSecret(t, { allowHex: structured });
+  const secret = detectSecret(t);
   if (secret) return { type: 'secret', secret };
 
   if (t.startsWith('{') || t.startsWith('[')) {
@@ -166,7 +175,7 @@ export function parseInput(text: string): ParsedInput {
     }
   }
   if (addresses.length + outpoints.length > MAX_ITEMS) return { type: 'error', code: 'too-many' };
-  if (!addresses.length && !outpoints.length) return { type: 'error', code: 'unrecognized', detail: ignored.slice(0, 3).join(' ') };
+  if (!addresses.length && !outpoints.length) return { type: 'error', code: 'unrecognized' };
   return { type: 'items', network: network ?? 'mainnet', addresses, outpoints, ignored };
 }
 

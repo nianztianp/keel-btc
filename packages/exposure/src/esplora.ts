@@ -13,11 +13,22 @@ export interface EsploraOptions {
   fetch?: typeof fetch;
   /** Retries for 429/5xx. Default 5. */
   retries?: number;
+  /** Per-request timeout in milliseconds. Default 20000. */
+  timeoutMs?: number;
+  /** Base delay between retries in milliseconds (doubles for 429/5xx). Default 1000. */
+  backoffMs?: number;
 }
 
+interface EsploraSide {
+  tx_count: number;
+  spent_txo_count: number;
+  funded_txo_count: number;
+  funded_txo_sum?: number;
+  spent_txo_sum?: number;
+}
 interface EsploraStats {
-  chain_stats: { tx_count: number; spent_txo_count: number; funded_txo_count: number };
-  mempool_stats: { tx_count: number; spent_txo_count: number; funded_txo_count: number };
+  chain_stats: EsploraSide;
+  mempool_stats: EsploraSide;
 }
 interface EsploraTx {
   txid: string;
@@ -28,17 +39,34 @@ interface EsploraTx {
 
 const sleep = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((res, rej) => {
-    const t = setTimeout(res, ms);
-    signal?.addEventListener('abort', () => {
+    if (signal?.aborted) return rej(new BackendError('aborted'));
+    const onAbort = () => {
       clearTimeout(t);
       rej(new BackendError('aborted'));
-    });
+    };
+    const t = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      res();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
   });
+
+const PAGE = 25; // confirmed transactions per page
 
 export function normalizeBaseUrl(url: string): string {
   let u = url.trim().replace(/\/+$/, '');
   if (!/^https?:\/\//.test(u)) u = `http${u.endsWith('.onion') || u.includes('.onion/') ? '' : 's'}://${u}`;
   return u;
+}
+
+function sums(s: EsploraStats): { fundedSum: number; spentSum: number } | undefined {
+  const c = s.chain_stats;
+  const m = s.mempool_stats;
+  if (c.funded_txo_sum === undefined || c.spent_txo_sum === undefined) return undefined;
+  return {
+    fundedSum: c.funded_txo_sum + (m.funded_txo_sum ?? 0),
+    spentSum: c.spent_txo_sum + (m.spent_txo_sum ?? 0),
+  };
 }
 
 export function createEsploraBackend(opts: EsploraOptions): Backend {
@@ -60,35 +88,41 @@ export function createEsploraBackend(opts: EsploraOptions): Backend {
     queue.shift()?.();
   };
 
+  const timeoutMs = opts.timeoutMs ?? 20_000;
+  const backoff = opts.backoffMs ?? 1000;
+
   async function get<T>(path: string, attempt = 0): Promise<T> {
     if (opts.signal?.aborted) throw new BackendError('aborted');
     await acquire();
+    const timeout = AbortSignal.timeout(timeoutMs);
+    const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
     let res: Response;
+    let body: string;
     try {
-      res = await f(base + path, { signal: opts.signal, headers: { accept: 'application/json' } });
+      res = await f(base + path, { signal, headers: { accept: 'application/json' } });
+      body = await res.text(); // inside the timeout too
     } catch (e) {
       release();
       if (opts.signal?.aborted) throw new BackendError('aborted');
       if (attempt < 2) {
-        await sleep(800 * (attempt + 1), opts.signal);
+        await sleep(backoff * (attempt + 1), opts.signal);
         return get(path, attempt + 1);
       }
-      throw new BackendError('network', undefined, (e as Error).message);
+      throw new BackendError('network', undefined, timeout.aborted ? 'timeout' : (e as Error).message);
     }
     release();
     if (res.status === 429 || res.status >= 500) {
       if (attempt >= retries) throw new BackendError(res.status === 429 ? 'rate-limited' : 'http', res.status);
       const ra = Number(res.headers.get('retry-after'));
-      await sleep(Number.isFinite(ra) && ra > 0 ? ra * 1000 : 1000 * 2 ** attempt, opts.signal);
+      await sleep(Number.isFinite(ra) && ra > 0 ? ra * 1000 : backoff * 2 ** attempt, opts.signal);
       return get(path, attempt + 1);
     }
     if (!res.ok) {
-      const body = await res.text().catch(() => '');
       if (/too many/i.test(body)) throw new BackendError('too-many-utxos', res.status, body.slice(0, 120));
       throw new BackendError('http', res.status, body.slice(0, 120));
     }
     try {
-      return (await res.json()) as T;
+      return JSON.parse(body) as T;
     } catch {
       throw new BackendError('bad-response', res.status);
     }
@@ -103,6 +137,7 @@ export function createEsploraBackend(opts: EsploraOptions): Backend {
         spentCount: s.chain_stats.spent_txo_count,
         mempoolSpentCount: s.mempool_stats.spent_txo_count,
         fundedCount: s.chain_stats.funded_txo_count + s.mempool_stats.funded_txo_count,
+        ...(sums(s) ?? {}),
       };
     },
     async getUtxos(scriptHex): Promise<Utxo[]> {
@@ -114,6 +149,8 @@ export function createEsploraBackend(opts: EsploraOptions): Backend {
     async findRevealingSpend(scriptHex): Promise<Evidence | undefined> {
       const h = scriptHash(scriptHex);
       const pages = opts.evidencePages ?? 4;
+      // First request: mempool plus the first page of confirmed transactions. Later pages come
+      // from /txs/chain, which only returns confirmed transactions, PAGE at a time.
       let path = `/scripthash/${h}/txs`;
       let found: Evidence | undefined;
       for (let p = 0; p < pages; p++) {
@@ -125,7 +162,7 @@ export function createEsploraBackend(opts: EsploraOptions): Backend {
           }
         }
         const confirmed = txs.filter((t) => t.status.confirmed);
-        if (confirmed.length < 25) break;
+        if (confirmed.length < PAGE) break;
         path = `/scripthash/${h}/txs/chain/${confirmed[confirmed.length - 1]!.txid}`;
       }
       return found;

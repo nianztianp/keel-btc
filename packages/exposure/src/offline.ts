@@ -1,4 +1,4 @@
-import type { Backend, OutputInfo } from './backend.ts';
+import { BackendError, type Backend, type OutputInfo } from './backend.ts';
 import type { Evidence, ScriptHistory, Utxo } from './types.ts';
 
 /**
@@ -9,6 +9,8 @@ export interface FixtureScript {
   history: ScriptHistory;
   utxos?: Utxo[];
   evidence?: Evidence;
+  /** make getUtxos fail like a backend that refuses to list a huge script */
+  tooManyUtxos?: boolean;
 }
 export interface FixtureData {
   scripts: Record<string, FixtureScript>;
@@ -26,6 +28,7 @@ export function createFixtureBackend(data: FixtureData, label = 'fixture'): Back
     },
     async getUtxos(s: string) {
       b.calls++;
+      if (data.scripts[s]?.tooManyUtxos) throw new BackendError('too-many-utxos', 400, 'fixture');
       return data.scripts[s]?.utxos ?? [];
     },
     async findRevealingSpend(s: string) {

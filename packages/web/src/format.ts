@@ -56,3 +56,12 @@ export function download(name: string, mime: string, body: string) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+/** BTC amount for a suggested top-up, always rounded UP: 4 decimals from 1 BTC, ~6 significant digits (max 8 decimals) below. */
+export function btcTopUp(btc: number): string {
+  if (!(btc > 0)) return '0.00';
+  const decimals = btc >= 1 ? 4 : Math.min(8, Math.max(4, 5 - Math.floor(Math.log10(btc))));
+  const f = 10 ** decimals;
+  const x = Math.ceil(btc * f - 1e-7) / f;
+  return x.toFixed(decimals).replace(/(\.\d\d\d*?)0+$/, '$1');
+}

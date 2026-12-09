@@ -16,8 +16,9 @@ export function reportToCsv(r: Report): string {
     const safe = /^[=+\-@]/.test(s) ? `'${s}` : s;
     return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
   };
+  // An aggregated row has no real outpoint: leave txid and vout empty instead of '' and -1.
   const rows = r.utxos.map((u) =>
-    [u.status, u.ruleId, u.confidence, formatBtc(u.value), u.value, u.txid, u.vout, u.address, u.path, u.kind, u.evidence?.txid, u.notes.join(' ')]
+    [u.status, u.ruleId, u.confidence, formatBtc(u.value), u.value, u.aggregated ? '' : u.txid, u.aggregated ? '' : u.vout, u.address, u.path, u.kind, u.evidence?.txid, u.notes.join(' ')]
       .map(esc)
       .join(','),
   );

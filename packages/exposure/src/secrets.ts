@@ -1,75 +1,143 @@
-import { createBase58check } from '@scure/base';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { wordlist as english } from '@scure/bip39/wordlists/english.js';
 import { wordlist as japanese } from '@scure/bip39/wordlists/japanese.js';
-import { wordlist as zhTW } from '@scure/bip39/wordlists/traditional-chinese.js';
-import { wordlist as zhCN } from '@scure/bip39/wordlists/simplified-chinese.js';
 import { wordlist as korean } from '@scure/bip39/wordlists/korean.js';
 import { wordlist as spanish } from '@scure/bip39/wordlists/spanish.js';
+import { wordlist as zhCN } from '@scure/bip39/wordlists/simplified-chinese.js';
+import { wordlist as zhTW } from '@scure/bip39/wordlists/traditional-chinese.js';
+import { wordlist as french } from '@scure/bip39/wordlists/french.js';
+import { wordlist as italian } from '@scure/bip39/wordlists/italian.js';
+import { wordlist as portuguese } from '@scure/bip39/wordlists/portuguese.js';
+import { wordlist as czech } from '@scure/bip39/wordlists/czech.js';
+import { looksLikeDescriptor } from './descriptor.ts';
 
 export type SecretKind = 'mnemonic' | 'xprv' | 'wif' | 'hexkey';
 
-const b58c = createBase58check(sha256);
 
 /** Base58 prefixes of every extended *private* key version we know. */
 const XPRV_PREFIXES = ['xprv', 'yprv', 'zprv', 'Yprv', 'Zprv', 'tprv', 'uprv', 'vprv', 'Uprv', 'Vprv'];
 
+// ---- BIP39 wordlists ------------------------------------------------------
+
+const LATIN = new Set(['spanish', 'french', 'italian', 'portuguese', 'czech']);
+const LISTS: [string, readonly string[]][] = [
+  ['english', english],
+  ['japanese', japanese],
+  ['korean', korean],
+  ['spanish', spanish],
+  ['simplified-chinese', zhCN],
+  ['traditional-chinese', zhTW],
+  ['french', french],
+  ['italian', italian],
+  ['portuguese', portuguese],
+  ['czech', czech],
+];
+
 const norm = (s: string) => s.normalize('NFKD').toLowerCase();
-let WORDS: Set<string> | undefined;
+/** NFKD, lowercased, accents removed (for people who type a seed without diacritics). */
+const stripMarks = (s: string) => norm(s).replace(/\p{M}/gu, '');
+
+let DICTS: Set<string>[] | undefined;
 let CJK_CHARS: Set<string> | undefined;
-function words(): Set<string> {
-  if (!WORDS) {
-    WORDS = new Set();
-    for (const list of [english, japanese, zhTW, zhCN, korean, spanish]) for (const w of list) WORDS.add(norm(w));
+function dicts(): Set<string>[] {
+  if (!DICTS) {
+    DICTS = LISTS.map(([name, list]) => {
+      const set = new Set<string>();
+      for (const w of list) {
+        set.add(norm(w));
+        if (LATIN.has(name) || name === 'english') set.add(stripMarks(w));
+      }
+      return set;
+    });
   }
-  return WORDS;
+  return DICTS;
 }
 function cjkChars(): Set<string> {
   if (!CJK_CHARS) CJK_CHARS = new Set([...zhTW, ...zhCN]);
   return CJK_CHARS;
 }
 
-function isWif(token: string): boolean {
-  if (!/^[5KLc9][1-9A-HJ-NP-Za-km-z]{50,51}$/.test(token)) return false;
-  try {
-    const p = b58c.decode(token);
-    return (p[0] === 0x80 || p[0] === 0xef) && (p.length === 33 || (p.length === 34 && p[33] === 0x01));
-  } catch {
-    return false;
-  }
+/** Function words of a few languages. Prose has plenty; a seed with typos has none. */
+const STOPWORDS = new Set(
+  (
+    'the a an and or but of to in on at by for with from as is are was were be been it its this that these those i you he she we they my your our their me us ' +
+    'not no do does did have has had will would can could should may might if then than so just very there here what which who how when where why please ' +
+    'de la el los las un una y o en que es por para con se su sus al del lo como mas pero ' +
+    'le les des du et ou est une dans pour pas sur ' +
+    'il di che per non sono ' +
+    'um uma os as em com nao ' +
+    'und der die das ein eine nicht mit ist'
+  ).split(' '),
+);
+
+// ---- tokens ---------------------------------------------------------------
+
+const isMixedAlnum = (t: string) => /[a-z]/.test(t) && /[A-Z]/.test(t) && /\d/.test(t);
+
+function isXprvLike(t: string): boolean {
+  if (!/^[A-Za-z0-9]+$/.test(t)) return false;
+  if (!XPRV_PREFIXES.some((p) => t.startsWith(p))) return false;
+  return t.length >= 107 && t.length <= 115; // 111 chars when intact; tolerate edits, no checksum needed
 }
 
-function isXprv(token: string): boolean {
-  if (!XPRV_PREFIXES.some((p) => token.startsWith(p))) return false;
-  try {
-    return b58c.decode(token).length === 78;
-  } catch {
-    return false;
-  }
+function isWifLike(t: string): boolean {
+  // mainnet 5 (uncompressed, 51) / K, L (compressed, 52); testnet 9 / c. Checksum is not required.
+  if (!/^[5KL9c][A-Za-z0-9]{50,51}$/.test(t) || !isMixedAlnum(t)) return false;
+  if (t.length === 51) return t[0] === '5' || t[0] === '9';
+  return t[0] === 'K' || t[0] === 'L' || t[0] === 'c';
 }
 
-/**
- * Returns the kind of secret found in `text`, if any. Keel refuses these: it never
- * needs a private key or seed, and seeing one means the user is about to make a mistake.
- */
-export function detectSecret(text: string, opts: { allowHex?: boolean } = {}): SecretKind | undefined {
-  const base58Tokens = text.split(/[^1-9A-HJ-NP-Za-km-z]+/).filter(Boolean);
-  for (const t of base58Tokens) {
-    if (isXprv(t)) return 'xprv';
-    if (isWif(t)) return 'wif';
+/** Casascius-style mini private key: 'S' + 21 or 29 base58 chars, sha256(key + '?') starts with 0x00. */
+function isMiniKey(t: string): boolean {
+  if (!/^S[1-9A-HJ-NP-Za-km-z]{21}$|^S[1-9A-HJ-NP-Za-km-z]{29}$/.test(t)) return false;
+  return sha256(new TextEncoder().encode(t + '?'))[0] === 0;
+}
+
+const HEX64 = /(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F]|:\d)/;
+
+function keyTokenKind(text: string): SecretKind | undefined {
+  for (const t of text.split(/[^A-Za-z0-9]+/)) {
+    if (!t) continue;
+    if (isXprvLike(t)) return 'xprv';
+    if (isWifLike(t)) return 'wif';
+    if (isMiniKey(t)) return 'wif';
   }
-  // A bare 64-hex token (not part of txid:vout) may be a raw private key.
-  // Skipped for JSON exports (txids) and descriptors (x-only keys in tr()).
-  if (!opts.allowHex && /(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F]|:\d)/.test(text)) return 'hexkey';
-  // Mnemonics: 12+ tokens from a BIP39 wordlist (any language we ship).
-  const tokens = text
+  return undefined;
+}
+
+function hexKind(text: string): SecretKind | undefined {
+  // Descriptor lines legitimately contain 64-hex x-only keys: tr(<hex>).
+  for (const line of text.split(/\r?\n/)) {
+    if (looksLikeDescriptor(line)) continue;
+    if (HEX64.test(line)) return 'hexkey';
+  }
+  return undefined;
+}
+
+/** Split on whitespace, ideographic space, commas and the separators people number seeds with. */
+const SEPARATORS = /[\s　,;:|/.\\\-–—_()[\]{}<>"'`、，；：。·•*#=+]+/u;
+
+export function mnemonicTokens(text: string): string[] {
+  return text
     .normalize('NFKD')
-    .split(/[\s　,;、，]+/)
-    .map((t) => t.toLowerCase().replace(/^\d+[.)]/, ''))
-    .filter(Boolean);
-  const dict = words();
-  const hits = tokens.filter((t) => dict.has(t)).length;
-  if (hits >= 12 && hits / tokens.length >= 0.6) return 'mnemonic';
+    .split(SEPARATORS)
+    .map((t) => t.toLowerCase().replace(/^\d+/, ''))
+    .filter((t) => t && !/^\d+$/.test(t));
+}
+
+function mnemonicKind(text: string): SecretKind | undefined {
+  const tokens = mnemonicTokens(text);
+  if (tokens.length >= 8) {
+    for (const d of dicts()) {
+      const hits = tokens.filter((t) => d.has(t) || d.has(stripMarks(t))).length;
+      if (hits < 8 || hits / tokens.length < 0.5) continue;
+      // Prose is full of function words ("the", "is") that are not seed words; a seed with
+      // typos is not. A stop word that is also a seed word ("and", "are") still counts as a hit.
+      const proseMisses = tokens.filter((t) => STOPWORDS.has(t) && !d.has(t) && !d.has(stripMarks(t))).length;
+      if (proseMisses / tokens.length >= 0.15) continue;
+      return 'mnemonic';
+    }
+  }
   // Chinese mnemonics are often written without spaces.
   const han = [...text.replace(/[\s　,，、]/g, '')];
   if (han.length >= 12 && han.length <= 48) {
@@ -77,4 +145,75 @@ export function detectSecret(text: string, opts: { allowHex?: boolean } = {}): S
     if (han.filter((c) => cjk.has(c)).length / han.length >= 0.9) return 'mnemonic';
   }
   return undefined;
+}
+
+// ---- structured input -----------------------------------------------------
+
+/** Keys whose values are hashes, scripts or ids: skip hex and word checks (still look for keys). */
+const HASHY_KEYS = new Set([
+  'txid', 'wtxid', 'hash', 'blockhash', 'bestblockhash', 'scriptpubkey', 'redeemscript', 'witnessscript', 'hex', 'desc', 'parent_descs', 'merkleroot',
+]);
+
+function plain(text: string): SecretKind | undefined {
+  return keyTokenKind(text) ?? hexKind(text) ?? mnemonicKind(text);
+}
+
+function scanJson(value: unknown, strings: string[]): SecretKind | undefined {
+  if (typeof value === 'string') {
+    strings.push(value);
+    return plain(value);
+  }
+  if (Array.isArray(value)) {
+    for (const v of value) {
+      const k = scanJson(v, strings);
+      if (k) return k;
+    }
+    return undefined;
+  }
+  if (value && typeof value === 'object') {
+    for (const [key, v] of Object.entries(value)) {
+      if (HASHY_KEYS.has(key.toLowerCase())) {
+        const k = hashyValue(v);
+        if (k) return k;
+        continue;
+      }
+      const k = scanJson(v, strings);
+      if (k) return k;
+    }
+  }
+  return undefined;
+}
+
+/** Values under id/script keys: only private-key shapes matter there. */
+function hashyValue(v: unknown): SecretKind | undefined {
+  if (typeof v === 'string') return keyTokenKind(v);
+  if (Array.isArray(v)) for (const x of v) if (hashyValue(x)) return hashyValue(x);
+  return undefined;
+}
+
+/**
+ * Returns the kind of secret found in `text`, if any. Keel refuses these: it never
+ * needs a private key or seed, and seeing one means the user is about to make a mistake.
+ *
+ * The check is deliberately paranoid: key-shaped tokens are refused by prefix and length even
+ * when their checksum fails, and a seed phrase with a few typos still counts.
+ */
+export function detectSecret(text: string): SecretKind | undefined {
+  const t = text.trim();
+  if (t.startsWith('{') || t.startsWith('[')) {
+    let data: unknown;
+    try {
+      data = JSON.parse(t);
+    } catch {
+      data = undefined;
+    }
+    if (data !== undefined) {
+      const strings: string[] = [];
+      const k = scanJson(data, strings);
+      if (k) return k;
+      // A seed split over several JSON values, one word each.
+      return mnemonicKind(strings.join(' '));
+    }
+  }
+  return plain(text);
 }

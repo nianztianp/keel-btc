@@ -35,6 +35,14 @@
       "why": "An earlier spend from the same script published the script and every public key in it."
     },
     {
+      "id": "KEY_SPENT_ELSEWHERE",
+      "status": "exposed",
+      "confidence": "onchain",
+      "when": "siblingRevealed",
+      "scriptTypes": ["p2pkh", "p2wpkh", "p2sh-p2wpkh"],
+      "why": "The same key was already spent from (or paid to as a bare public key) in another address form, so its public key is visible."
+    },
+    {
       "id": "XPUB_SHARED",
       "status": "exposed",
       "confidence": "declared",

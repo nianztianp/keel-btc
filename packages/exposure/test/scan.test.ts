@@ -77,7 +77,7 @@ describe('scan with a fixture backend', () => {
     const progress: number[] = [];
     const r = await scan(parseInput(ZPUB84), { backend, onProgress: (p) => progress.push(p.checked) });
     expect(r.derivedKinds).toEqual(['p2wpkh']);
-    expect(r.scriptsChecked).toBe(28 + 21); // receive: 0..27, change: 0..20
+    expect(r.scriptsChecked).toBe(28 + 21 + 2 * 3); // receive 0..27, change 0..20, plus 3 sibling forms for each unspent used script
     expect(r.totals.sats).toBe(70_005_000);
     expect(r.totals.exposedSats).toBe(50_000_000);
     expect(r.totals.hiddenSats).toBe(20_005_000);
@@ -146,8 +146,15 @@ describe('scan with a fixture backend', () => {
     expect(r.warnings).toContain('offline-no-history');
   });
 
-  it('respects the script cap', async () => {
-    await expect(scan(parseInput(ZPUB84), { backend: createFixtureBackend({ scripts: {} }), maxScripts: 10 })).rejects.toThrow(/limit/);
+  it('stops at the script cap and returns what it found, marked partial', async () => {
+    const backend = createFixtureBackend({
+      scripts: { [s84(0, 0)]: { history: h(1), utxos: [{ txid: T, vout: 0, value: 9, confirmed: true }] } },
+    });
+    const r = await scan(parseInput(ZPUB84), { backend, maxScripts: 10 });
+    expect(r.partial).toBe(true);
+    expect(r.warnings).toContain('script-limit:10');
+    expect(r.utxos).toHaveLength(1);
+    expect(r.scriptsChecked).toBeLessThanOrEqual(10 + 3); // plus the sibling lookups for the one used script
   });
 });
 

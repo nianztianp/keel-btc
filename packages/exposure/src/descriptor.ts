@@ -13,7 +13,8 @@ export type DescriptorErrorCode =
   | 'hardened-after-xpub'
   | 'bad-key'
   | 'multipath-mismatch'
-  | 'network-mismatch';
+  | 'network-mismatch'
+  | 'uncompressed-key';
 
 export class DescriptorError extends Error {
   readonly code: DescriptorErrorCode;
@@ -47,11 +48,25 @@ export interface Descriptor {
   chains: number;
   /** Labels for each chain, e.g. [0, 1] for <0;1>. */
   chainLabels: number[];
+  /** true when the chains come from a <a;b> multipath step */
+  multipath: boolean;
   ranged: boolean;
+}
+
+/**
+ * Human label for a chain: "receive" for 0 and "change" for 1 (a single chain, or a multipath
+ * that is exactly <0;1>); any other multipath is labelled by its value.
+ */
+export function chainLabelName(d: Descriptor, c: number): string {
+  const v = d.chainLabels[c]!;
+  if (d.multipath && !(d.chains === 2 && d.chainLabels[0] === 0 && d.chainLabels[1] === 1)) return String(v);
+  return v === 0 ? 'receive' : v === 1 ? 'change' : String(v);
 }
 
 export interface DerivedScript {
   script: Uint8Array;
+  /** Public key of single-key scripts (p2pkh, p2wpkh, p2sh-p2wpkh), when known. */
+  pubkey?: Uint8Array;
   kind: ScriptKind;
   address?: string;
 }
@@ -76,7 +91,11 @@ function splitTopLevel(s: string): string[] {
 
 function parseStep(s: string): PathStep {
   const m = /^<([0-9;]+)>$/.exec(s);
-  if (m) return { alt: m[1]!.split(';').map((n) => parseIndex(n)) };
+  if (m) {
+    const alt = m[1]!.split(';').map((n) => parseIndex(n));
+    if (new Set(alt).size !== alt.length) throw new DescriptorError('syntax', 'duplicate multipath values');
+    return { alt };
+  }
   return parseIndex(s);
 }
 
@@ -88,11 +107,12 @@ function parseIndex(s: string): number {
   return n;
 }
 
-function parseKey(expr: string, ctx: { xonlyOk: boolean }): KeyExpr {
+function parseKey(expr: string, ctx: { xonlyOk: boolean; compressedOnly?: boolean }): KeyExpr {
   let s = expr.trim();
   if (s.startsWith('[')) {
     const end = s.indexOf(']');
     if (end < 0) throw new DescriptorError('syntax', 'key origin');
+    if (!/^\[[0-9a-fA-F]{8}(\/\d+['hH]?)*\]$/.test(s.slice(0, end + 1))) throw new DescriptorError('syntax', 'key origin');
     s = s.slice(end + 1);
   }
   if (/^[0-9a-fA-F]+$/.test(s)) {
@@ -100,6 +120,7 @@ function parseKey(expr: string, ctx: { xonlyOk: boolean }): KeyExpr {
     const ok =
       (b.length === 33 && (b[0] === 2 || b[0] === 3)) || (b.length === 65 && b[0] === 4) || (ctx.xonlyOk && b.length === 32);
     if (!ok) throw new DescriptorError('bad-key', s.slice(0, 16));
+    if (ctx.compressedOnly && b.length === 65) throw new DescriptorError('uncompressed-key', 'uncompressed keys are not allowed in SegWit scripts');
     return { kind: 'const', pubkey: b };
   }
   const [base, ...rest] = s.split('/');
@@ -127,23 +148,25 @@ function parseNode(s: string, depth: number, parent: string | null): DescNode {
   switch (fn) {
     case 'pk':
     case 'pkh':
-      return { t: fn, key: parseKey(args, { xonlyOk: false }) };
+      return { t: fn, key: parseKey(args, { xonlyOk: false, compressedOnly: parent === 'wsh' }) };
     case 'wpkh':
       if (parent && parent !== 'sh') throw new DescriptorError('unsupported', `wpkh inside ${parent}`);
-      return { t: 'wpkh', key: parseKey(args, { xonlyOk: false }) };
+      return { t: 'wpkh', key: parseKey(args, { xonlyOk: false, compressedOnly: true }) };
     case 'tr': {
       if (parent) throw new DescriptorError('unsupported', 'tr must be top level');
       const parts = splitTopLevel(args);
-      if (parts.length > 1) throw new DescriptorError('unsupported', 'tr() with a script tree');
+      if (parts.length > 1) throw new DescriptorError('unsupported', 'tr() with a script tree: export a descriptor of the key path only, or use an address list');
       return { t: 'tr', key: parseKey(parts[0]!, { xonlyOk: true }) };
     }
     case 'multi':
     case 'sortedmulti': {
       const [k, ...keys] = splitTopLevel(args);
+      if (!/^[1-9]\d{0,2}$/.test(k ?? '')) throw new DescriptorError('syntax', 'multisig threshold');
       const kn = Number(k);
-      if (!Number.isInteger(kn) || kn < 1 || kn > keys.length || keys.length > 20)
-        throw new DescriptorError('syntax', 'multisig threshold');
-      return { t: fn, k: kn, keys: keys.map((x) => parseKey(x, { xonlyOk: false })) };
+      if (kn > keys.length) throw new DescriptorError('syntax', 'multisig threshold');
+      const maxKeys = parent === 'sh' ? 15 : 20;
+      if (keys.length > maxKeys) throw new DescriptorError('syntax', `multisig has more than ${maxKeys} keys`);
+      return { t: fn, k: kn, keys: keys.map((x) => parseKey(x, { xonlyOk: false, compressedOnly: parent === 'wsh' })) };
     }
     case 'sh':
       if (parent) throw new DescriptorError('unsupported', 'nested sh');
@@ -203,6 +226,7 @@ export function parseDescriptor(text: string): Descriptor {
   let chains = 1;
   let chainLabels = [0];
   let ranged = false;
+  let multipath = false;
   let network: Network | undefined = node.t === 'addr' ? node.network : undefined;
   for (const k of keys) {
     if (k.kind !== 'hd') continue;
@@ -214,6 +238,7 @@ export function parseDescriptor(text: string): Descriptor {
     if (alts.length > 1) throw new DescriptorError('syntax', 'more than one <a;b> step');
     if (alts.length === 1) {
       if (chains !== 1 && chains !== alts[0]!.alt.length) throw new DescriptorError('multipath-mismatch');
+      multipath = true;
       chains = alts[0]!.alt.length;
       chainLabels = alts[0]!.alt;
     } else if (k.wildcard && chains === 1 && k.steps.length > 0) {
@@ -222,7 +247,7 @@ export function parseDescriptor(text: string): Descriptor {
   }
   if (keys.some((k) => k.kind === 'hd' && k.wildcard) && keys.some((k) => k.kind === 'hd' && !k.wildcard))
     throw new DescriptorError('syntax', 'mixed ranged and unranged keys');
-  return { source: text.trim(), node, network, chains, chainLabels, ranged };
+  return { source: text.trim(), node, network, chains, chainLabels, multipath, ranged };
 }
 
 // ---- derivation ---------------------------------------------------------
@@ -281,5 +306,7 @@ export function deriveScript(d: Descriptor, chain: number, index: number, networ
   const pay = compile(d.node, chain, index, net);
   const kind = kindOf(d.node, pay.script);
   const address = pay.address ?? (kind === 'p2pk' || kind === 'p2ms' ? undefined : scriptToAddress(pay.script, network));
-  return { script: pay.script, kind, address };
+  const single = d.node.t === 'sh' ? d.node.inner : d.node;
+  const pubkey = single.t === 'pkh' || single.t === 'wpkh' ? resolveKey(single.key, chain, index) : undefined;
+  return { script: pay.script, kind, address, pubkey };
 }

@@ -1,16 +1,20 @@
 import { hex } from '@scure/base';
 import { BackendError, type Backend } from './backend.ts';
 import { classify, RULES_VERSION } from './classify.ts';
-import { deriveScript, parseDescriptor, type Descriptor } from './descriptor.ts';
+import { chainLabelName, deriveScript, parseDescriptor, type Descriptor } from './descriptor.ts';
 import type { OfflineUtxo, ParsedInput } from './parse.ts';
+import { isSiblingKind, siblingScripts } from './siblings.ts';
 import { addressToScript, kindOfScript, scriptToAddress } from './script.ts';
 import type {
+  Evidence,
+  NoteCode,
   Network,
   Report,
   RevealedEmpty,
   ScriptHistory,
   ScriptKind,
   ScriptTarget,
+  Utxo,
   UtxoResult,
 } from './types.ts';
 import type { ExtendedKey } from './xpub.ts';
@@ -35,7 +39,7 @@ export interface ScanOptions {
   xpubShared?: boolean;
   /** For a plain xpub/tpub: script types to derive. Default: auto-detect. */
   xpubKinds?: XpubKind[];
-  /** Hard cap on scripts checked, to protect public backends. Default 5000. */
+  /** Hard cap on scripts checked, to protect public backends. Default 5000. The scan stops and returns what it found. */
   maxScripts?: number;
   onProgress?: (p: ScanProgress) => void;
 }
@@ -63,8 +67,6 @@ interface Checked {
   history?: ScriptHistory;
 }
 
-const chainName = (label: number, chains: number) => (chains === 1 && label > 1 ? `${label}` : label === 1 ? 'change' : 'receive');
-
 /** Build the descriptors a plain extended key stands for. */
 export function descriptorsForXpub(key: ExtendedKey, kinds: XpubKind[]): Descriptor[] {
   return kinds.map((k) => parseDescriptor(XPUB_TEMPLATES[k](key.normalized)));
@@ -84,48 +86,74 @@ export async function scan(input: ParsedInput, opts: ScanOptions = {}): Promise<
   const gap = Math.max(1, Math.min(opts.gapLimit ?? 20, 1000));
   const maxScripts = opts.maxScripts ?? 5000;
   let checkedCount = 0;
+  let partial = false;
   let usedCount = 0;
   const progress = (phase: ScanProgress['phase'], label?: string) =>
     opts.onProgress?.({ phase, checked: checkedCount, used: usedCount, label });
 
-  const history = async (t: ScriptTarget): Promise<Checked> => {
-    if (checkedCount >= maxScripts) throw new ScanError('limit');
-    const h = await wrap(backend.getHistory(t.scriptHex));
-    checkedCount++;
+  let limitHit = false;
+  const histCache = new Map<string, Promise<ScriptHistory>>();
+  /** Cached history lookup. Counts toward scriptsChecked the first time a script is asked for. */
+  const lookup = (scriptHex: string): Promise<ScriptHistory> => {
+    let p = histCache.get(scriptHex);
+    if (!p) {
+      checkedCount++;
+      p = wrap(backend.getHistory(scriptHex));
+      histCache.set(scriptHex, p);
+    }
+    return p;
+  };
+  /** History for a walked script, or undefined once maxScripts is reached (the scan then winds down). */
+  const history = async (t: ScriptTarget): Promise<Checked | undefined> => {
+    if (!histCache.has(t.scriptHex) && checkedCount >= maxScripts) {
+      limitHit = true;
+      return undefined;
+    }
+    const h = await lookup(t.scriptHex);
     if (h.txCount > 0) usedCount++;
     return { target: t, history: h };
   };
+  const histories = async (targets: ScriptTarget[]): Promise<Checked[]> =>
+    (await Promise.all(targets.map(history))).filter((x): x is Checked => !!x);
 
   const checked: Checked[] = [];
   const presetUtxos = new Map<string, UtxoResult[]>(); // for outpoint inputs
   let derivedKinds: ScriptKind[] | undefined;
+  /** scripts that came from an address in the input (their UTXOs are all fetched, outpoints or not) */
+  let addressScripts = new Set<string>();
+
+  const targetOf = (s: { script: Uint8Array; kind: ScriptKind; address?: string; pubkey?: Uint8Array }): ScriptTarget => ({
+    scriptHex: hex.encode(s.script),
+    kind: s.kind,
+    address: s.address,
+    pubkeyHex: s.pubkey ? hex.encode(s.pubkey) : undefined,
+  });
 
   const walk = async (d: Descriptor, kindLabel: string) => {
     for (let c = 0; c < d.chains; c++) {
-      const label = `${kindLabel} ${chainName(d.chainLabels[c]!, d.chains)}`;
+      const label = `${kindLabel} ${chainLabelName(d, c)}`;
       if (!d.ranged) {
         const s = deriveScript(d, c, 0, network);
-        checked.push(await history({ scriptHex: hex.encode(s.script), kind: s.kind, address: s.address }));
+        const r = await history(targetOf(s));
+        if (r) checked.push(r);
         progress('scan', label);
         continue;
       }
       let lastUsed = -1;
       let next = 0;
-      while (next - lastUsed - 1 < gap) {
+      while (next - lastUsed - 1 < gap && !limitHit) {
         const batch = Math.min(gap - (next - lastUsed - 1), 10);
         const targets: ScriptTarget[] = [];
         for (let i = next; i < next + batch; i++) {
           const s = deriveScript(d, c, i, network);
           targets.push({
-            scriptHex: hex.encode(s.script),
-            kind: s.kind,
-            address: s.address,
+            ...targetOf(s),
             chain: d.chainLabels[c],
             index: i,
             path: `${d.chainLabels[c]}/${i}`,
           });
         }
-        const res = await Promise.all(targets.map(history));
+        const res = await histories(targets);
         for (const r of res) {
           checked.push(r);
           if (r.history!.txCount > 0) lastUsed = Math.max(lastUsed, r.target.index!);
@@ -141,6 +169,7 @@ export async function scan(input: ParsedInput, opts: ScanOptions = {}): Promise<
       const script = addressToScript(a, network);
       return { scriptHex: hex.encode(script), kind: kindOfScript(script), address: a };
     });
+    const fromAddress = new Set(targets.map((x) => x.scriptHex));
     for (const op of input.outpoints) {
       const out = await wrap(backend.getOutput(op.txid, op.vout));
       if (!out) {
@@ -172,16 +201,17 @@ export async function scan(input: ParsedInput, opts: ScanOptions = {}): Promise<
       presetUtxos.set(t.scriptHex, list);
       if (!targets.some((x) => x.scriptHex === t.scriptHex)) targets.push(t);
     }
-    for (let i = 0; i < targets.length; i += 10) {
-      checked.push(...(await Promise.all(targets.slice(i, i + 10).map(history))));
+    for (let i = 0; i < targets.length && !limitHit; i += 10) {
+      checked.push(...(await histories(targets.slice(i, i + 10))));
       progress('scan');
     }
+    addressScripts = fromAddress;
   } else if (input.type === 'listunspent') {
     const targets = new Map<string, ScriptTarget>();
     for (const u of input.utxos) targets.set(u.scriptHex, { scriptHex: u.scriptHex, kind: u.kind, address: u.address });
     const list = [...targets.values()];
-    for (let i = 0; i < list.length; i += 10) {
-      checked.push(...(await Promise.all(list.slice(i, i + 10).map(history))));
+    for (let i = 0; i < list.length && !limitHit; i += 10) {
+      checked.push(...(await histories(list.slice(i, i + 10))));
       progress('scan');
     }
   } else if (input.type === 'xpub') {
@@ -195,12 +225,10 @@ export async function scan(input: ParsedInput, opts: ScanOptions = {}): Promise<
       kinds = [];
       for (const k of candidates) {
         const d = descriptorsForXpub(input.key, [k])[0]!;
-        const probes: ScriptTarget[] = [0, 1, 2].map((i) => {
-          const s = deriveScript(d, 0, i, network);
-          return { scriptHex: hex.encode(s.script), kind: s.kind };
-        });
-        const res = await Promise.all(probes.map(history));
+        const probes: ScriptTarget[] = [0, 1, 2].map((i) => targetOf(deriveScript(d, 0, i, network)));
+        const res = await histories(probes);
         if (res.some((r) => r.history!.txCount > 0)) kinds.push(k);
+        if (limitHit) break;
       }
       if (!kinds.length) {
         kinds = ['p2pkh'];
@@ -208,12 +236,16 @@ export async function scan(input: ParsedInput, opts: ScanOptions = {}): Promise<
       }
     }
     derivedKinds = kinds;
-    for (const [i, d] of descriptorsForXpub(input.key, kinds).entries()) await walk(d, kinds[i]!);
+    for (const [i, d] of descriptorsForXpub(input.key, kinds).entries()) if (!limitHit) await walk(d, kinds[i]!);
   } else {
-    for (const d of input.descriptors) await walk(d, d.source.split('(')[0]!);
+    for (const d of input.descriptors) if (!limitHit) await walk(d, d.source.split('(')[0]!);
+  }
+  if (limitHit) {
+    warnings.push(`script-limit:${maxScripts}`);
+    partial = true;
   }
 
-  // Phase 2: UTXOs and evidence for scripts with history.
+  // Phase 2: UTXOs, sibling forms of the same key, and evidence for scripts with history.
   progress('details');
   const utxos: UtxoResult[] = [];
   const revealedEmpty: RevealedEmpty[] = [];
@@ -223,33 +255,81 @@ export async function scan(input: ParsedInput, opts: ScanOptions = {}): Promise<
     seen.add(c.target.scriptHex);
     return (c.history?.txCount ?? 0) > 0 || presetUtxos.has(c.target.scriptHex);
   });
+  const evidenceOf = (scriptHex: string): Promise<Evidence | undefined> =>
+    wrap(backend.findRevealingSpend(scriptHex)).catch(() => undefined);
+
   await Promise.all(
     used.map(async ({ target, history: h }) => {
-      const cls = classify(target.kind, h, declared);
-      const preset = presetUtxos.get(target.scriptHex);
+      const preset = addressScripts.has(target.scriptHex) ? undefined : presetUtxos.get(target.scriptHex);
       const spent = h ? h.spentCount + h.mempoolSpentCount : 0;
       // Everything ever received has been spent: no need to ask for UTXOs.
       const emptyForSure = !preset && h?.fundedCount !== undefined && h.fundedCount <= spent;
-      const list = emptyForSure
-        ? []
-        : (preset ?? (await wrap(backend.getUtxos(target.scriptHex)).catch(utxoFallback(warnings, target))));
+      let list: Utxo[] = [];
+      let aggregated = false;
+      if (!emptyForSure) {
+        if (preset) list = preset;
+        else {
+          try {
+            list = await wrap(backend.getUtxos(target.scriptHex));
+          } catch (e) {
+            if (!(e instanceof BackendError && e.code === 'too-many-utxos')) throw e;
+            warnings.push(`too-many-utxos:${target.address ?? target.scriptHex}`);
+            partial = true;
+            // Fall back to the script's totals: one row for everything it still holds.
+            if (h?.fundedSum !== undefined && h.spentSum !== undefined && h.fundedSum > h.spentSum) {
+              list = [{ txid: '', vout: -1, value: h.fundedSum - h.spentSum, confirmed: true }];
+              aggregated = true;
+            }
+          }
+        }
+      }
+
+      // Does the same key show up, already revealed, in another script form?
+      let siblingEvidence: Evidence | undefined;
+      let siblingRevealed = false;
+      let siblingNote: NoteCode | undefined;
+      if (list.length && spent === 0 && isSiblingKind(target.kind)) {
+        const sib = siblingScripts(target);
+        if (sib) {
+          const hist = await Promise.all(sib.hashed.map((x) => lookup(x.scriptHex)));
+          const revealedHashed = sib.hashed.filter((_, i) => hist[i]!.spentCount + hist[i]!.mempoolSpentCount > 0);
+          let revealedScript = revealedHashed[0]?.scriptHex;
+          if (!revealedScript && sib.p2pk) {
+            const ph = await lookup(sib.p2pk.scriptHex);
+            if (ph.txCount > 0) revealedScript = sib.p2pk.scriptHex;
+          }
+          if (revealedScript) {
+            siblingRevealed = true;
+            siblingEvidence = await evidenceOf(revealedScript);
+          }
+        }
+        if (!sib?.p2pk) siblingNote = 'SIBLING_CHECK_LIMITED';
+      }
+
+      const cls = classify(target.kind, h, declared, siblingRevealed);
       if (!list.length) {
         if (cls.status === 'exposed' && cls.confidence === 'onchain' && spent > 0)
           revealedEmpty.push({ scriptHex: target.scriptHex, kind: target.kind, address: target.address, path: target.path });
         return;
       }
-      let evidence;
-      const notes = [...cls.notes];
-      if (cls.ruleId === 'REUSE_SPENT' || cls.ruleId === 'SCRIPT_REVEALED' || (notes.includes('ALSO_DECLARED') && spent > 0)) {
-        evidence = await wrap(backend.findRevealingSpend(target.scriptHex)).catch(() => undefined);
+      let evidence: Evidence | undefined;
+      const notes: NoteCode[] = [...cls.notes];
+      if (cls.ruleId === 'KEY_SPENT_ELSEWHERE') {
+        evidence = siblingEvidence;
+        if (!evidence) notes.push('EVIDENCE_NOT_FOUND');
+      } else if (cls.ruleId === 'REUSE_SPENT' || cls.ruleId === 'SCRIPT_REVEALED' || (notes.includes('ALSO_DECLARED') && spent > 0)) {
+        evidence = await evidenceOf(target.scriptHex);
         if (!evidence) notes.push('EVIDENCE_NOT_FOUND');
       }
+      if (cls.ruleId === 'HIDDEN' && siblingNote) notes.push(siblingNote);
+      if (aggregated) notes.push('AGGREGATED');
       for (const u of list) {
         utxos.push({
           txid: u.txid,
           vout: u.vout,
           value: u.value,
           confirmed: u.confirmed,
+          ...(aggregated ? { aggregated: true } : {}),
           scriptHex: target.scriptHex,
           kind: target.kind,
           address: target.address,
@@ -273,17 +353,8 @@ export async function scan(input: ParsedInput, opts: ScanOptions = {}): Promise<
     revealedEmpty,
     warnings,
     derivedKinds,
+    partial,
   });
-}
-
-function utxoFallback(warnings: string[], t: ScriptTarget) {
-  return (e: unknown) => {
-    if (e instanceof BackendError && e.code === 'too-many-utxos') {
-      warnings.push(`too-many-utxos:${t.address ?? t.scriptHex}`);
-      return [];
-    }
-    throw e;
-  };
 }
 
 async function wrap<T>(p: Promise<T>): Promise<T> {
@@ -313,6 +384,7 @@ export function buildReport(r: {
   revealedEmpty: RevealedEmpty[];
   warnings: string[];
   derivedKinds?: ScriptKind[];
+  partial?: boolean;
 }): Report {
   const utxos = [...r.utxos].sort(
     (a, b) =>
@@ -340,5 +412,6 @@ export function buildReport(r: {
     totals,
     derivedKinds: r.derivedKinds,
     warnings: [...new Set(r.warnings)],
+    partial: r.partial ?? false,
   };
 }

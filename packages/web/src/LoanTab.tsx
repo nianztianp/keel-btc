@@ -1,8 +1,7 @@
 import { computeLoan, PRESETS, validateLoan, type LoanInput, type LoanResult, type LoanStatus } from '@keel-btc/loan';
 import { useMemo, useState } from 'preact/hooks';
-import { btcUp, money, parseNum, pct } from './format.ts';
+import { btcTopUp, money, parseNum, pct } from './format.ts';
 import { useI18n } from './i18n.ts';
-import { formatBtc } from '@keel-btc/exposure';
 
 interface LoanForm {
   id: number;
@@ -92,33 +91,59 @@ function LoanCard(props: { form: LoanForm; index: number; onChange: (p: Partial<
   const errors = validateLoan(input);
   const result = useMemo<LoanResult | null>(() => (errors.length ? null : computeLoan(input)), [input, errors.length]);
   const preset = PRESETS.find((p) => p.id === f.preset);
-  const field = (k: keyof LoanForm, label: string, opts: { optional?: boolean; help?: string; est?: keyof LoanInput } = {}) => (
-    <label class="field">
-      <span>
-        {label}
-        {opts.optional && <span class="muted small"> ({t('loan.optional')})</span>}
-        {preset && opts.est && preset.estimates.includes(opts.est) && <span class="tag">{t('loan.estimate')}</span>}
-      </span>
-      <input
-        type="text"
-        inputMode="decimal"
-        value={f[k] as string}
-        onInput={(e) => props.onChange({ [k]: (e.target as HTMLInputElement).value })}
-      />
-      {opts.help && <span class="small muted">{opts.help}</span>}
-    </label>
-  );
+  const errId = (code: string) => `loan-${f.id}-err-${code}`;
+  const FIELD_ERRORS: Partial<Record<keyof LoanForm, string[]>> = {
+    collateral: ['collateral'],
+    loan: ['loan'],
+    price: ['price'],
+    target: ['target-ltv', 'ltv-order'],
+    call: ['call-ltv', 'ltv-order'],
+    liq: ['liquidation-ltv', 'ltv-order'],
+    cure: ['cure-hours'],
+    apr: ['apr'],
+  };
+  const field = (k: keyof LoanForm, label: string, opts: { optional?: boolean; help?: string; est?: keyof LoanInput } = {}) => {
+    const mine = (FIELD_ERRORS[k] ?? []).filter((c) => (errors as string[]).includes(c));
+    const helpId = `loan-${f.id}-${k}-help`;
+    const describedBy = [...mine.map(errId), opts.help ? helpId : ''].filter(Boolean).join(' ');
+    return (
+      <label class="field">
+        <span>
+          {label}
+          {opts.optional && <span class="muted small"> ({t('loan.optional')})</span>}
+          {preset && opts.est && preset.estimates.includes(opts.est) && <span class="tag">{t('loan.estimate')}</span>}
+        </span>
+        <input
+          type="text"
+          inputMode="decimal"
+          value={f[k] as string}
+          aria-invalid={mine.length > 0 ? 'true' : undefined}
+          aria-describedby={describedBy || undefined}
+          onInput={(e) => props.onChange({ [k]: (e.target as HTMLInputElement).value })}
+        />
+        {opts.help && (
+          <span class="small muted" id={helpId}>
+            {opts.help}
+          </span>
+        )}
+      </label>
+    );
+  };
 
   return (
     <div class="card stack">
       <div class="row wrap-row spread">
-        <input
-          class="title-input"
-          aria-label={t('loan.name')}
-          placeholder={t('loan.defaultName', { n: props.index + 1 })}
-          value={f.name}
-          onInput={(e) => props.onChange({ name: (e.target as HTMLInputElement).value })}
-        />
+        <label class="title-edit">
+          <input
+            class="title-input"
+            type="text"
+            aria-label={t('loan.name')}
+            placeholder={t('loan.defaultName', { n: props.index + 1 })}
+            value={f.name}
+            onInput={(e) => props.onChange({ name: (e.target as HTMLInputElement).value })}
+          />
+          <span class="pencil" aria-hidden="true">✎</span>
+        </label>
         <div class="row">
           <label class="field inline">
             <span>{t('loan.preset')}</span>
@@ -144,6 +169,7 @@ function LoanCard(props: { form: LoanForm; index: number; onChange: (p: Partial<
           )}
         </div>
       </div>
+      {preset?.kind === 'worked-example' && <p class="small muted">{t('loan.presetExample')}</p>}
       {preset && (
         <details class="preset-notes">
           <summary>{t('loan.presetNotes')}</summary>
@@ -165,7 +191,7 @@ function LoanCard(props: { form: LoanForm; index: number; onChange: (p: Partial<
       <div class="grid">
         {field('collateral', t('loan.collateral'), { est: 'collateralBtc' })}
         {field('loan', t('loan.balance'))}
-        {field('price', t('loan.price'), { est: 'price' })}
+        {field('price', t('loan.price'), { est: 'price', help: t('loan.priceHint') })}
         <label class="field">
           <span>{t('loan.currency')}</span>
           <select value={f.currency} onChange={(e) => props.onChange({ currency: (e.target as HTMLSelectElement).value })}>
@@ -181,9 +207,11 @@ function LoanCard(props: { form: LoanForm; index: number; onChange: (p: Partial<
         {field('apr', t('loan.apr'), { optional: true, est: 'apr' })}
       </div>
       {errors.length > 0 && (
-        <ul class="alert warn small">
+        <ul class="alert warn small" role="alert">
           {errors.map((e) => (
-            <li key={e}>{t(`loan.err.${e}`)}</li>
+            <li key={e} id={errId(e)}>
+              {t(`loan.err.${e}`)}
+            </li>
           ))}
         </ul>
       )}
@@ -200,7 +228,7 @@ function LoanResultView({ input, r, currency, locale }: { input: LoanInput; r: L
   const m = (v: number, up = false) => money(v, currency, locale, up);
   const away = (d: number) => (d >= 0 ? t('loan.fallOf', { pct: pct(d, locale) }) : t('loan.riseOf', { pct: pct(-d, locale) }));
   const topUp = (x: { repay: number; addBtc: number }) =>
-    t('loan.repayOr', { cash: m(x.repay, true), btc: formatBtc(btcUp(x.addBtc)) });
+    t('loan.repayOr', { cash: m(x.repay, true), btc: btcTopUp(x.addBtc) });
   const target = pct(input.targetLtv, locale, 0);
   return (
     <div class="stack">
@@ -232,12 +260,12 @@ function LoanResultView({ input, r, currency, locale }: { input: LoanInput; r: L
       </div>
       <h3 class="h3">{t('loan.table.title')}</h3>
       <div class="table-wrap">
-        <table>
+        <table class="cards drops">
           <thead>
             <tr>
               <th>{t('loan.table.drop')}</th>
-              <th class="num">{t('loan.table.price')}</th>
-              <th class="num">{t('loan.table.ltv')}</th>
+              <th class="num hide-sm">{t('loan.table.price')}</th>
+              <th class="num hide-sm">{t('loan.table.ltv')}</th>
               <th>{t('loan.table.status')}</th>
               <th>{t('loan.table.topup')}</th>
             </tr>
@@ -245,13 +273,13 @@ function LoanResultView({ input, r, currency, locale }: { input: LoanInput; r: L
           <tbody>
             {r.drops.map((d) => (
               <tr key={d.drop}>
-                <td>−{pct(d.drop, locale, 0)}</td>
-                <td class="num">{m(d.price)}</td>
-                <td class="num">{pct(d.ltv, locale)}</td>
-                <td>
+                <td data-label={t('loan.table.drop')}>−{pct(d.drop, locale, 0)}</td>
+                <td class="num hide-sm" data-label={t('loan.table.price')}>{m(d.price)}</td>
+                <td class="num hide-sm" data-label={t('loan.table.ltv')}>{pct(d.ltv, locale)}</td>
+                <td data-label={t('loan.table.status')}>
                   <StatusPill s={d.status} />
                 </td>
-                <td class="small">{d.topUp.repay > 0 ? topUp(d.topUp) : '—'}</td>
+                <td class="small" data-label={t('loan.table.topup')}>{d.topUp.repay > 0 ? topUp(d.topUp) : '—'}</td>
               </tr>
             ))}
           </tbody>
@@ -261,7 +289,7 @@ function LoanResultView({ input, r, currency, locale }: { input: LoanInput; r: L
         <>
           <h3 class="h3">{t('loan.proj.title')}</h3>
           <div class="table-wrap">
-            <table>
+            <table class="cards days">
               <thead>
                 <tr>
                   <th>{t('loan.proj.days')}</th>
@@ -274,11 +302,11 @@ function LoanResultView({ input, r, currency, locale }: { input: LoanInput; r: L
               <tbody>
                 {r.projection.map((p) => (
                   <tr key={p.days}>
-                    <td>{t('loan.proj.daysN', { n: p.days })}</td>
-                    <td class="num">{m(p.loan)}</td>
-                    <td class="num">{pct(p.ltv, locale)}</td>
-                    <td class="num">{p.callPrice !== null ? m(p.callPrice) : '—'}</td>
-                    <td class="num">{m(p.liquidationPrice)}</td>
+                    <td class="nw" data-label={t('loan.proj.days')}>{t('loan.proj.daysN', { n: p.days, count: p.days })}</td>
+                    <td class="num" data-label={t('loan.proj.balance')}>{m(p.loan)}</td>
+                    <td class="num" data-label={t('loan.table.ltv')}>{pct(p.ltv, locale)}</td>
+                    <td class="num" data-label={t('loan.callAt')}>{p.callPrice !== null ? m(p.callPrice) : '—'}</td>
+                    <td class="num" data-label={t('loan.liqAt')}>{m(p.liquidationPrice)}</td>
                   </tr>
                 ))}
               </tbody>

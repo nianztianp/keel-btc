@@ -30,6 +30,7 @@ export type RuleId =
   | 'P2TR_KEYPATH'
   | 'REUSE_SPENT'
   | 'SCRIPT_REVEALED'
+  | 'KEY_SPENT_ELSEWHERE'
   | 'XPUB_SHARED'
   | 'UNCHECKED'
   | 'NONSTANDARD'
@@ -45,7 +46,11 @@ export type NoteCode =
   /** Spent before, but the revealing transaction was not in the pages we fetched. */
   | 'EVIDENCE_NOT_FOUND'
   /** The UTXO itself is unconfirmed. */
-  | 'UTXO_UNCONFIRMED';
+  | 'UTXO_UNCONFIRMED'
+  /** One row standing in for many UTXOs: the backend refused to list them, so this is funded minus spent. */
+  | 'AGGREGATED'
+  /** Only the hashed forms of this key could be checked; the bare-pubkey (P2PK) form was not. */
+  | 'SIBLING_CHECK_LIMITED';
 
 /** A script we will check: where it came from and what it is. */
 export interface ScriptTarget {
@@ -57,6 +62,11 @@ export interface ScriptTarget {
   /** descriptor chain label: 0 = receive, 1 = change, or the multipath index */
   chain?: number;
   index?: number;
+  /**
+   * Public key (hex) for single-key scripts, when we derived it ourselves from an
+   * xpub/descriptor. Absent for plain address input.
+   */
+  pubkeyHex?: string;
 }
 
 export interface ScriptHistory {
@@ -67,6 +77,10 @@ export interface ScriptHistory {
   mempoolSpentCount: number;
   /** outputs ever paid to this script (confirmed + unconfirmed), if the backend knows */
   fundedCount?: number;
+  /** satoshis ever paid to this script (confirmed + unconfirmed), if the backend knows */
+  fundedSum?: number;
+  /** satoshis ever spent from this script (confirmed + unconfirmed), if the backend knows */
+  spentSum?: number;
 }
 
 export interface Utxo {
@@ -83,6 +97,8 @@ export interface Evidence {
 }
 
 export interface UtxoResult extends Utxo {
+  /** true for the aggregate row: txid '' and vout -1 stand for every UTXO of the script the backend would not list */
+  aggregated?: boolean;
   scriptHex: string;
   kind: ScriptKind;
   address?: string;
@@ -125,4 +141,6 @@ export interface Report {
   /** Script types the scan used for an xpub (after auto-detection). */
   derivedKinds?: ScriptKind[];
   warnings: string[];
+  /** true when the result is incomplete: an aggregated row was used, or a limit stopped the scan */
+  partial: boolean;
 }

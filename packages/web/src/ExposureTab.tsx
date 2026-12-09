@@ -23,7 +23,8 @@ interface BackendPrefs {
 }
 
 const EXAMPLES = [
-  { id: 'p2pk', value: '4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b:0' },
+  // Block 1 coinbase output: pay-to-pubkey and still unspent.
+  { id: 'p2pk', value: '0e3e2357e806b6cdb1f70b54c3a3a17b6714ee1f0e68bebb44a74b1efd512098:0' },
   {
     id: 'zpub',
     value: 'zpub6rFR7y4Q2AijBEqTUquhVz398htDFrtymD9xYYfG1m4wAcvPhXNfE3EfH1r1ADqtfSdVCToUG868RvUUkgDKf31mGDtKsAYz2oz2AGutZYs',
@@ -106,6 +107,18 @@ export function ExposureTab() {
   const needAck = prefs.mode === 'clearnet' && isWallet(parsed);
   const canRun = scannable && offlineOk && (prefs.mode === 'offline' || !!baseUrl()) && (!needAck || ack) && !running;
 
+  const disabledReason: string | null = running || canRun
+    ? null
+    : !scannable
+      ? 'needInput'
+      : !offlineOk
+        ? 'offlineOnly'
+        : prefs.mode !== 'offline' && !baseUrl()
+          ? 'needUrl'
+          : needAck && !ack
+            ? 'needAck'
+            : null;
+
   const run = async () => {
     if (!canRun) return;
     const ctl = new AbortController();
@@ -157,26 +170,36 @@ export function ExposureTab() {
           autocapitalize="off"
           placeholder={t('input.placeholder')}
           value={text}
+          aria-describedby="input-shortcut input-detected"
           onInput={(e) => accept((e.target as HTMLTextAreaElement).value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+              e.preventDefault();
+              void run();
+            }
+          }}
         />
-        <div class="row wrap-row">
-          <button class="ghost" onClick={() => fileRef.current?.click()}>
+        <div class="row wrap-row spread">
+          <button type="button" class="ghost" onClick={() => fileRef.current?.click()}>
             {t('input.loadFile')}
           </button>
           <input ref={fileRef} type="file" accept=".txt,.csv,.json,text/*,application/json" hidden onChange={onFile} />
-          <span class="muted">{t('input.example')}:</span>
-          {EXAMPLES.map((x) => (
-            <button key={x.id} class="link" onClick={() => accept(x.value)}>
-              {t(`example.${x.id}`)}
-            </button>
-          ))}
           {text && (
-            <button class="link" onClick={() => (setText(''), setReport(null))}>
+            <button type="button" class="ghost small-btn" onClick={() => (setText(''), setReport(null))}>
               {t('input.clear')}
             </button>
           )}
         </div>
+        <div class="row wrap-row" role="group" aria-label={t('input.example')}>
+          <span class="muted small">{t('input.example')}:</span>
+          {EXAMPLES.map((x) => (
+            <button key={x.id} type="button" class="chip" onClick={() => accept(x.value)}>
+              {t(`example.${x.id}`)}
+            </button>
+          ))}
+        </div>
         <p class="small muted">🔒 {t('input.never')}</p>
+        <p class="small muted" id="input-shortcut">{t('input.shortcut')}</p>
 
         {secret && (
           <div class="alert danger" role="alert">
@@ -185,7 +208,9 @@ export function ExposureTab() {
             <p class="small">{t('secret.advice')}</p>
           </div>
         )}
-        <Detected parsed={parsed} />
+        <div id="input-detected" class="detected-live" aria-live="polite">
+          <Detected parsed={parsed} />
+        </div>
       </div>
 
       <fieldset class="card stack">
@@ -263,7 +288,7 @@ export function ExposureTab() {
         </details>
 
         <div class="row">
-          <button class="primary" disabled={!canRun} onClick={run}>
+          <button class="primary" disabled={!canRun} onClick={run} aria-describedby={disabledReason ? 'why-disabled' : undefined}>
             {t('scan.button')}
           </button>
           {running && (
@@ -271,17 +296,28 @@ export function ExposureTab() {
               {t('scan.cancel')}
             </button>
           )}
-          {running && (
-            <span class="muted" aria-live="polite">
-              <span class="spinner" />{' '}
-              {progress?.phase === 'detect'
-                ? t('scan.detect')
-                : progress?.phase === 'details'
-                  ? t('scan.details', { used: progress.used })
-                  : t('scan.progress', { checked: progress?.checked ?? 0, used: progress?.used ?? 0 })}
-            </span>
-          )}
+          <span class="muted progress" role="status">
+            {running && (
+              <>
+                <span class="spinner" />{' '}
+                {progress?.phase === 'detect'
+                  ? t('scan.detect')
+                  : progress?.phase === 'details'
+                    ? t('scan.details', { used: progress.used })
+                    : t('scan.progress', {
+                        count: progress?.checked ?? 0,
+                        checked: progress?.checked ?? 0,
+                        used: progress?.used ?? 0,
+                      })}
+              </>
+            )}
+          </span>
         </div>
+        {disabledReason && (
+          <p class="small muted" id="why-disabled">
+            {t(`scan.disabledReason.${disabledReason}`)}
+          </p>
+        )}
         {error && (
           <div class="alert danger" role="alert">
             {error}
@@ -352,7 +388,8 @@ function Detected({ parsed }: { parsed: ParsedInput }) {
         {net}
         {parsed.ignored.length > 0 && (
           <div class="small muted">
-            {t('detected.itemsIgnored', { count: parsed.ignored.length, sample: parsed.ignored.slice(0, 3).join(', ') })}
+            {/* only the count: ignored tokens could be fragments of a secret */}
+            {t('detected.itemsIgnored', { count: parsed.ignored.length })}
           </div>
         )}
       </div>
