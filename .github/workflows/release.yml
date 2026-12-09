@@ -15,8 +15,14 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
       - run: pnpm test
       - run: pnpm build
+      - name: Build is reproducible
+        run: |
+          sha256sum packages/web/dist/index.html | tee first.txt
+          pnpm --filter @keel-btc/web build > /dev/null
+          sha256sum -c first.txt
       - name: Collect release files
         run: |
           mkdir release

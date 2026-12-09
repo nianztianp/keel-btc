@@ -9,7 +9,11 @@ Keel has two tools:
 
 > No quantum computer can break Bitcoin's keys today. Exposure is not theft. It means a public key is already visible, so those coins would be first in line if large quantum computers ever arrive. Keel helps you know which coins those are, without hurry and without leaking your wallet.
 
-<!-- screenshot: docs/img/exposure.png -->
+![Exposure check result: each coin with its status and the reason, in plain language](docs/img/exposure-result.png)
+
+![Loan calculator: margin-call and liquidation prices, and the top-up needed to get back to safety](docs/img/loan.png)
+
+![The exposure checker on a phone, in Japanese](docs/img/mobile-ja.png)
 
 ## Why another checker?
 
@@ -20,7 +24,7 @@ Single-address checkers already exist. Keel covers the step after "am I exposed?
 | Whole wallet (xpub / descriptor, receive + change, gap limit) | rarely | ✓ derived locally |
 | Privacy | you paste your xpub into their server | no server; your node, Tor, or offline |
 | Exposure beyond address format (reuse after spend, same key in another address type, spent multisig, Taproot, shared xpub) | format only | ✓ per-coin reason **and**, where Keel can find it, a transaction that revealed the key |
-| Seed / private-key paste protection | – | refused and cleared (all ten BIP-39 wordlists, typo-tolerant) |
+| Seed / private-key paste protection | – | refused and cleared (BIP-39 in all ten wordlists, typo-tolerant, and SLIP-39 shares) |
 | What to do next | a score | plain-language next steps; migration planner in v0.2 |
 | Languages | English | English, 繁體中文, 日本語 |
 
@@ -114,7 +118,7 @@ Bitcoin primitives come from the audited [`@scure`](https://github.com/paulmillr
 
 ## Privacy and security
 
-- **No secrets, ever.** Seed phrases (all ten BIP-39 wordlists, separated any way, with a few typos), WIF and mini private keys, xprv/zprv (even with a bad checksum) and bare 64-digit hex keys are refused and cleared before anything else happens. Unrecognised tokens are never echoed back.
+- **No secrets, ever.** BIP-39 seed phrases (all ten wordlists, separated any way, with a few typos, also when mixed with other text or addresses), SLIP-39 shares (20 or 33 words), WIF and mini private keys, xprv/zprv (even with a bad checksum, or split over lines or groups), and bare 64-digit or 128-digit hex keys are refused and cleared before anything else happens. Old Electrum-format seeds (a different wordlist) are not recognised. Unrecognised tokens and parts of the input are never echoed back, not even in error messages.
 - **No backend.** The web app is static. The only network requests are the lookups to the backend you choose. There are no analytics, no cookies and no remote fonts. Your language and backend choice are kept in `localStorage`; your input is not.
 - **Explicit backend choice.** Own node first, then Tor, then clearnet only after a warning (and a checkbox for wallet-level scans).
 - **Strict CSP.** The built page allows only its own hashed inline script and style, and network access only for lookups.

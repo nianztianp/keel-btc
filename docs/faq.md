@@ -20,7 +20,7 @@
 
 **It says a coin is exposed, but I never spent from that address.** The same key may have been used in another address type (for example a legacy `1…` address and the `bc1q…` form of the same key). Spending from one form publishes the key for all of them. The reason `Same key spent from another address type` shows this.
 
-**The page says some results are partial.** A server refused to list an address with a huge number of coins, or the scan hit its address limit. Use your own node, or raise `--gap`/lower it so the scan fits.
+**The page says some results are partial.** A server refused to list an address with a huge number of coins, or the scan hit its address limit. Use your own node, or lower the gap limit (`--gap` in the CLI, Advanced in the web app) so fewer addresses are scanned. Raising it does the opposite: more addresses are checked, so the limit is reached sooner.
 
 **Lookups from the downloaded `keel.html` fail on my own node.** A page opened from disk has the origin `null`; allow cross-origin requests (CORS) on your node's web server, or use the CLI.
 

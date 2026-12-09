@@ -100,10 +100,10 @@ function parseStep(s: string): PathStep {
 }
 
 function parseIndex(s: string): number {
-  if (/^\d+['hH]$/.test(s)) throw new DescriptorError('hardened-after-xpub', s);
-  if (!/^\d+$/.test(s)) throw new DescriptorError('syntax', `path step "${s}"`);
+  if (/^\d+['hH]$/.test(s)) throw new DescriptorError('hardened-after-xpub');
+  if (!/^\d+$/.test(s)) throw new DescriptorError('syntax', 'path step');
   const n = Number(s);
-  if (n >= 0x80000000) throw new DescriptorError('syntax', `index ${s}`);
+  if (n >= 0x80000000) throw new DescriptorError('syntax', 'path index out of range');
   return n;
 }
 
@@ -116,20 +116,21 @@ function parseKey(expr: string, ctx: { xonlyOk: boolean; compressedOnly?: boolea
     s = s.slice(end + 1);
   }
   if (/^[0-9a-fA-F]+$/.test(s)) {
+    if (s.length % 2) throw new DescriptorError('bad-key', 'key');
     const b = hex.decode(s.toLowerCase());
     const ok =
       (b.length === 33 && (b[0] === 2 || b[0] === 3)) || (b.length === 65 && b[0] === 4) || (ctx.xonlyOk && b.length === 32);
-    if (!ok) throw new DescriptorError('bad-key', s.slice(0, 16));
+    if (!ok) throw new DescriptorError('bad-key', 'key');
     if (ctx.compressedOnly && b.length === 65) throw new DescriptorError('uncompressed-key', 'uncompressed keys are not allowed in SegWit scripts');
     return { kind: 'const', pubkey: b };
   }
   const [base, ...rest] = s.split('/');
-  if (!base || !looksLikeXpub(base)) throw new DescriptorError('bad-key', (base ?? '').slice(0, 12));
+  if (!base || !looksLikeXpub(base)) throw new DescriptorError('bad-key', 'key');
   let ek;
   try {
     ek = parseExtendedKey(base);
-  } catch (e) {
-    throw new DescriptorError('bad-key', (e as Error).message);
+  } catch {
+    throw new DescriptorError('bad-key', 'key'); // never echo the decoder's message: it can quote the input
   }
   let wildcard = false;
   if (rest.length && (rest[rest.length - 1] === '*' || /^\*['hH]$/.test(rest[rest.length - 1]!))) {
@@ -142,7 +143,7 @@ function parseKey(expr: string, ctx: { xonlyOk: boolean; compressedOnly?: boolea
 
 function parseNode(s: string, depth: number, parent: string | null): DescNode {
   const m = /^([a-z]+)\((.*)\)$/s.exec(s.trim());
-  if (!m) throw new DescriptorError('syntax', s.slice(0, 24));
+  if (!m) throw new DescriptorError('syntax', 'expression');
   const fn = m[1]!;
   const args = m[2]!;
   switch (fn) {
@@ -185,7 +186,7 @@ function parseNode(s: string, depth: number, parent: string | null): DescNode {
       if (!/^([0-9a-fA-F]{2})+$/.test(args)) throw new DescriptorError('syntax', 'raw hex');
       return { t: 'raw', script: hex.decode(args.toLowerCase()) };
     default:
-      throw new DescriptorError('unsupported', fn);
+      throw new DescriptorError('unsupported', 'function');
   }
 }
 

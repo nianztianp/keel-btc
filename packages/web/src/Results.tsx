@@ -49,7 +49,7 @@ export function Results({ report, input }: { report: Report; input: ParsedInput 
           <p class="big">
             {totals.exposedSats > 0
               ? t('result.exposedOf', { exposed: btcLocale(totals.exposedSats, locale), total: btcLocale(totals.sats, locale) })
-              : t('result.allHidden')}
+              : t(report.utxos.some((u) => u.notes.includes('SIBLING_CHECK_LIMITED')) ? 'result.allHiddenLimited' : 'result.allHidden')}
           </p>
           <div
             class="bar"

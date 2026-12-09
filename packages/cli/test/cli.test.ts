@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { main, parsePct, type Io } from '../src/main.ts';
 
 function io(stdin = '') {
@@ -21,6 +21,34 @@ describe('keel CLI', () => {
     expect(err.join()).toMatch(/seed phrase/);
     expect([...err, ...out].join()).not.toContain('abandon');
     expect(err.join()).toMatch(/shell history/);
+  });
+  it('exits 2 on malformed listunspent and never throws', async () => {
+    const { x, err } = io(JSON.stringify([{ txid: 'aa', vout: 0, scriptPubKey: 'zz', amount: 1 }]));
+    expect(await main(['scan', '-'], x)).toBe(2);
+    expect(err.join()).not.toMatch(/zz/);
+  });
+  it('refuses a seed mixed with an address (exit 3)', async () => {
+    const { x, err, out } = io('my seed: legal winner thank year wave sausage worth useful legal winner thank yellow\nmy address bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq');
+    expect(await main(['scan', '-'], x)).toBe(3);
+    expect([...err, ...out].join()).not.toContain('winner');
+  });
+  it('does not say "none visible" without a caveat when the P2PK form could not be checked', async () => {
+    const stats = { chain_stats: { tx_count: 1, spent_txo_count: 0, funded_txo_count: 1 }, mempool_stats: { tx_count: 0, spent_txo_count: 0, funded_txo_count: 0 } };
+    const none = { chain_stats: { tx_count: 0, spent_txo_count: 0, funded_txo_count: 0 }, mempool_stats: { tx_count: 0, spent_txo_count: 0, funded_txo_count: 0 } };
+    let first = true;
+    vi.stubGlobal('fetch', async (url: string) => {
+      const body = url.endsWith('/utxo') ? [{ txid: 'aa'.repeat(32), vout: 0, value: 5000, status: { confirmed: true } }] : url.includes('/txs') ? [] : (first ? ((first = false), stats) : none);
+      return new Response(JSON.stringify(body), { status: 200 });
+    });
+    try {
+      const { x, out } = io();
+      await main(['scan', '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa', '--backend', 'http://localhost:1/api'], x);
+      const text = out.join('\n');
+      expect(text).toContain('could not check the old pay-to-pubkey form');
+      expect(text).not.toContain('None of these coins has a visible public key.');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
   it('reads stdin with "-" and classifies listunspent offline', async () => {
     const json = JSON.stringify([

@@ -183,7 +183,7 @@ function printReport(r: Report, io: Io, t: ReturnType<typeof makeT>, c: (code: s
     io.out(
       r.totals.exposedSats > 0
         ? t('result.exposedOf', { exposed: formatBtc(r.totals.exposedSats), total: formatBtc(r.totals.sats) })
-        : t('result.allHidden'),
+        : t(r.utxos.some((u) => u.notes.includes('SIBLING_CHECK_LIMITED')) ? 'result.allHiddenLimited' : 'result.allHidden'),
     );
     for (const [id, v] of Object.entries(r.totals.byRule)) {
       const st = RULES.find((x) => x.id === id)!.status;

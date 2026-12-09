@@ -169,6 +169,25 @@ describe('scan with a fixture backend', () => {
   });
 });
 
+describe('maxScripts also bounds sibling lookups', () => {
+  it('stops sibling checks at the cap, warns and marks the result partial', async () => {
+    const addr = 'bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu';
+    const scriptHex = hex.encode(addressToScript(addr, 'mainnet'));
+    const backend = createFixtureBackend({
+      scripts: { [scriptHex]: { history: h(1), utxos: [{ txid: T, vout: 0, value: 9, confirmed: true }] } },
+    });
+    const r = await scan(parseInput(addr), { backend, maxScripts: 1 });
+    expect(r.scriptsChecked).toBe(1);
+    expect(r.partial).toBe(true);
+    expect(r.warnings).toContain('script-limit:1');
+    expect(r.utxos[0]!.notes).toContain('SIBLING_CHECK_LIMITED');
+    // with room to spare the sibling lookups happen and nothing is partial
+    const ok = await scan(parseInput(addr), { backend, maxScripts: 10 });
+    expect(ok.partial).toBe(false);
+    expect(ok.scriptsChecked).toBe(3);
+  });
+});
+
 describe('formatting', () => {
   it('formats sats without float error', () => {
     expect(formatBtc(1)).toBe('0.00000001');

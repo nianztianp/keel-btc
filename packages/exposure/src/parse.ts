@@ -55,8 +55,9 @@ function parseDescriptors(lines: string[]): ParsedInput {
     try {
       descriptors.push(parseDescriptor(line));
     } catch (e) {
+      // DescriptorError details are fixed phrases; anything else could quote the input.
       if (e instanceof DescriptorError) return { type: 'error', code: 'descriptor', detail: e.message };
-      return { type: 'error', code: 'descriptor', detail: String(e) };
+      return { type: 'error', code: 'descriptor', detail: 'syntax' };
     }
   }
   const nets = [...new Set(descriptors.map((d) => d.network).filter((n): n is Network => !!n))];
@@ -87,7 +88,17 @@ function parseJson(text: string): ParsedInput | undefined {
     let network: Network | undefined;
     for (const e of data as Record<string, unknown>[]) {
       if (typeof e?.txid !== 'string' || typeof e.vout !== 'number' || typeof e.scriptPubKey !== 'string')
-        return { type: 'error', code: 'bad-json', detail: 'expected listunspent entries with txid, vout, scriptPubKey, amount' };
+        return { type: 'error', code: 'bad-json' };
+      const amount = typeof e.amount === 'number' ? e.amount : Number(e.amount);
+      if (
+        !/^[0-9a-fA-F]{64}$/.test(e.txid) ||
+        !Number.isInteger(e.vout) ||
+        e.vout < 0 ||
+        !/^([0-9a-fA-F]{2})+$/.test(e.scriptPubKey) ||
+        !Number.isFinite(amount) ||
+        amount < 0
+      )
+        return { type: 'error', code: 'bad-json' };
       const scriptHex = e.scriptPubKey.toLowerCase();
       let kind = kindOfScript(hex.decode(scriptHex));
       const desc = typeof e.desc === 'string' ? e.desc : '';
@@ -99,7 +110,6 @@ function parseJson(text: string): ParsedInput | undefined {
         if (n && network && !isFamily(n, network)) return { type: 'error', code: 'mixed-networks' };
         network = network ?? n;
       }
-      const amount = typeof e.amount === 'number' ? e.amount : Number(e.amount);
       utxos.push({ txid: e.txid, vout: e.vout, value: Math.round(amount * 1e8), scriptHex, kind, address });
     }
     if (utxos.length > MAX_ITEMS) return { type: 'error', code: 'too-many' };
@@ -113,6 +123,15 @@ function parseJson(text: string): ParsedInput | undefined {
  * caller must discard the text when `type === 'secret'`.
  */
 export function parseInput(text: string): ParsedInput {
+  try {
+    return parseInputUnsafe(text);
+  } catch {
+    // Never throw, and never put the underlying message (it may quote the input) in the result.
+    return { type: 'error', code: 'unrecognized' };
+  }
+}
+
+function parseInputUnsafe(text: string): ParsedInput {
   const t = text.trim();
   if (!t) return { type: 'empty' };
   const secret = detectSecret(t);
@@ -138,8 +157,8 @@ export function parseInput(text: string): ParsedInput {
       const key = parseExtendedKey(tokens[0]!);
       if (key.implies === 'multisig') return { type: 'error', code: 'multisig-xpub' };
       return { type: 'xpub', network: key.network, key };
-    } catch (e) {
-      return { type: 'error', code: 'bad-xpub', detail: (e as Error).message };
+    } catch {
+      return { type: 'error', code: 'bad-xpub' };
     }
   }
 

@@ -1,4 +1,5 @@
 import { sha256 } from '@noble/hashes/sha2.js';
+import { validateMnemonic } from '@scure/bip39';
 import { wordlist as english } from '@scure/bip39/wordlists/english.js';
 import { wordlist as japanese } from '@scure/bip39/wordlists/japanese.js';
 import { wordlist as korean } from '@scure/bip39/wordlists/korean.js';
@@ -9,7 +10,7 @@ import { wordlist as french } from '@scure/bip39/wordlists/french.js';
 import { wordlist as italian } from '@scure/bip39/wordlists/italian.js';
 import { wordlist as portuguese } from '@scure/bip39/wordlists/portuguese.js';
 import { wordlist as czech } from '@scure/bip39/wordlists/czech.js';
-import { looksLikeDescriptor } from './descriptor.ts';
+import { SLIP39_WORDS } from './slip39.ts';
 
 export type SecretKind = 'mnemonic' | 'xprv' | 'wif' | 'hexkey';
 
@@ -93,7 +94,28 @@ function isMiniKey(t: string): boolean {
   return sha256(new TextEncoder().encode(t + '?'))[0] === 0;
 }
 
-const HEX64 = /(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F]|:\d)/;
+const HEX64 = /(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F]|:\d)/g;
+const HEX128 = /(?<![0-9a-fA-F])[0-9a-fA-F]{128}(?![0-9a-fA-F])/;
+
+/** Base58 runs that people wrap over lines or write in groups: rejoin them before the key checks. */
+function joinedKeyKind(text: string): SecretKind | undefined {
+  // Pieces separated by whitespace (and the usual grouping punctuation), alphanumeric only.
+  const runs = text.split(/[^A-Za-z0-9\s\-_.,:;|]+/); // stop at brackets, quotes, slashes etc.
+  for (const run of runs) {
+    const toks = run.split(/[\s\-_.,:;|]+/).filter(Boolean);
+    if (toks.length < 2) continue;
+    for (let i = 0; i < toks.length; i++) {
+      let acc = '';
+      for (let j = i; j < toks.length && acc.length <= 115; j++) {
+        acc += toks[j];
+        if (j === i) continue;
+        if (isXprvLike(acc)) return 'xprv';
+        if (isWifLike(acc)) return 'wif';
+      }
+    }
+  }
+  return undefined;
+}
 
 function keyTokenKind(text: string): SecretKind | undefined {
   for (const t of text.split(/[^A-Za-z0-9]+/)) {
@@ -102,14 +124,25 @@ function keyTokenKind(text: string): SecretKind | undefined {
     if (isWifLike(t)) return 'wif';
     if (isMiniKey(t)) return 'wif';
   }
-  return undefined;
+  return joinedKeyKind(text);
+}
+
+/**
+ * A 64-hex token is a possible private key. The only legitimate places for one are the x-only key
+ * directly inside tr(...) and the script inside raw(...).
+ */
+function exemptHex64(text: string, start: number, end: number): boolean {
+  const before = text.slice(Math.max(0, start - 200), start);
+  const after = /^\s*([),])/.exec(text.slice(end, end + 20))?.[1];
+  if (!after) return false;
+  if (/(?<![a-z])raw\(\s*$/.test(before)) return after === ')';
+  return /(?<![a-z])tr\(\s*(\[[^\]]*\]\s*)?$/.test(before);
 }
 
 function hexKind(text: string): SecretKind | undefined {
-  // Descriptor lines legitimately contain 64-hex x-only keys: tr(<hex>).
-  for (const line of text.split(/\r?\n/)) {
-    if (looksLikeDescriptor(line)) continue;
-    if (HEX64.test(line)) return 'hexkey';
+  if (HEX128.test(text)) return 'hexkey'; // BIP-32 master seed
+  for (const m of text.matchAll(HEX64)) {
+    if (!exemptHex64(text, m.index!, m.index! + 64)) return 'hexkey';
   }
   return undefined;
 }
@@ -151,33 +184,117 @@ function looksMistyped(t: string, d: Set<string>): boolean {
   return false;
 }
 
-function mnemonicKind(text: string): SecretKind | undefined {
-  const tokens = mnemonicTokens(text);
-  if (tokens.length >= 8) {
-    for (const d of dicts()) {
-      const isHit = (t: string) => d.has(t) || d.has(stripMarks(t));
-      const hits = tokens.filter(isHit).length;
-      if (hits < 8 || hits / tokens.length < 0.5) continue;
-      // Prose is full of function words ("the", "is") that are not seed words; a seed with
-      // typos is not. A stop word that is also a seed word ("and", "are") still counts as a hit.
-      const proseMisses = tokens.filter((t) => STOPWORDS.has(t) && !isHit(t)).length;
-      if (proseMisses / tokens.length >= 0.15) continue;
-      // The rest must look like typos of seed words. Addresses, labels and sentences do not,
-      // and a handful of stray tokens ("seed:", a label) is tolerated.
-      const allowed = Math.max(1, Math.floor(tokens.length * 0.15));
-      let unexplained = 0;
-      for (const t of tokens) {
-        if (isHit(t) || looksMistyped(t, d)) continue;
-        if (++unexplained > allowed) break;
-      }
-      if (unexplained <= allowed) return 'mnemonic';
-    }
+/** The typo-tolerant rule, applied to an already tokenised run of words. */
+function tokensQualify(tokens: string[], d: Set<string>, isHit: (t: string) => boolean): boolean {
+  if (tokens.length < 8) return false;
+  const hits = tokens.filter(isHit).length;
+  if (hits < 8 || hits / tokens.length < 0.5) return false;
+  // Prose is full of function words ("the", "is") that are not seed words; a seed with
+  // typos is not. A stop word that is also a seed word ("and", "are") still counts as a hit.
+  const proseMisses = tokens.filter((t) => STOPWORDS.has(t) && !isHit(t)).length;
+  if (proseMisses / tokens.length >= 0.15) return false;
+  // The rest must look like typos of seed words. Addresses, labels and sentences do not,
+  // and a handful of stray tokens ("seed:", a label) is tolerated.
+  const allowed = Math.max(1, Math.floor(tokens.length * 0.15));
+  let unexplained = 0;
+  for (const t of tokens) {
+    if (isHit(t) || looksMistyped(t, d)) continue;
+    if (++unexplained > allowed) return false;
   }
+  return true;
+}
+
+const EXACT = new Map<readonly string[], Set<string>>();
+const WINDOW_LENGTHS = [12, 15, 18, 21, 24];
+
+function hanMnemonic(text: string): boolean {
   // Chinese mnemonics are often written without spaces.
   const han = [...text.replace(/[\s　,，、]/g, '')];
-  if (han.length >= 12 && han.length <= 48) {
-    const cjk = cjkChars();
-    if (han.filter((c) => cjk.has(c)).length / han.length >= 0.9) return 'mnemonic';
+  if (han.length < 12 || han.length > 48) return false;
+  const cjk = cjkChars();
+  return han.filter((c) => cjk.has(c)).length / han.length >= 0.9;
+}
+
+let SLIP39: Set<string> | undefined;
+const slip39 = () => (SLIP39 ??= new Set(SLIP39_WORDS.split(' ')));
+
+/** SLIP-39 shares are 20 or 33 words from a fixed 1024-word list (one stray token tolerated). */
+function slip39Kind(tokens: string[]): boolean {
+  const list = slip39();
+  const hit = tokens.map((t) => (list.has(t) ? 1 : 0));
+  for (const len of [20, 33]) {
+    if (tokens.length < len - 1) continue;
+    let sum = 0;
+    for (let i = 0; i < tokens.length; i++) {
+      sum += hit[i]!;
+      if (i >= len) sum -= hit[i - len]!;
+      if (i >= len - 1 && sum >= len - 1) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Runs of consecutive tokens that are exact seed words of one list and whose BIP-39 checksum is
+ * valid, in any window of 12/15/18/21/24 words. Catches a seed spread over lines or fields next
+ * to other content. Exact words only, so a list of labels is very unlikely to pass.
+ */
+function checksumWindow(tokens: string[]): boolean {
+  for (const [, list] of LISTS) {
+    let set = EXACT.get(list);
+    if (!set) EXACT.set(list, (set = new Set(list.map(norm))));
+    let run: string[] = [];
+    const flush = (): boolean => {
+      for (const len of WINDOW_LENGTHS) {
+        for (let i = 0; i + len <= run.length; i++) {
+          if (validateMnemonic(run.slice(i, i + len).join(' '), list as string[])) return true;
+        }
+      }
+      run = [];
+      return false;
+    };
+    for (const t of tokens) {
+      if (set.has(t)) run.push(t);
+      else if (run.length >= 12 && flush()) return true;
+      else run = [];
+    }
+    if (run.length >= 12 && flush()) return true;
+  }
+  return false;
+}
+
+/** The typo-tolerant rule on a whole run of tokens, and optionally on every window of it. */
+function tokensMnemonic(tokens: string[], windows: boolean): boolean {
+  if (tokens.length < 8) return false;
+  for (const d of dicts()) {
+    const isHit = (t: string) => d.has(t) || d.has(stripMarks(t));
+    if (tokensQualify(tokens, d, isHit)) return true;
+    if (!windows) continue;
+    const prefix = [0];
+    for (const t of tokens) prefix.push(prefix[prefix.length - 1]! + (isHit(t) ? 1 : 0));
+    for (const len of WINDOW_LENGTHS) {
+      for (let i = 0; i + len <= tokens.length; i++) {
+        const hits = prefix[i + len]! - prefix[i]!;
+        if (hits < 8 || hits / len < 0.5) continue;
+        if (tokensQualify(tokens.slice(i, i + len), d, isHit)) return true;
+      }
+    }
+  }
+  return false;
+}
+
+function mnemonicKind(text: string): SecretKind | undefined {
+  // The whole input, then every line, then every window of consecutive tokens inside a field
+  // (split at commas and line ends), so a seed pasted next to addresses, labels or other text is
+  // still caught. Windows never span fields: labels in a CSV are not a seed.
+  const all = mnemonicTokens(text);
+  if (tokensMnemonic(all, false) || hanMnemonic(text) || slip39Kind(all) || checksumWindow(all)) return 'mnemonic';
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    if (tokensMnemonic(mnemonicTokens(line), false) || hanMnemonic(line)) return 'mnemonic';
+    for (const field of line.split(/[,;，；、]+/)) {
+      if (tokensMnemonic(mnemonicTokens(field), true)) return 'mnemonic';
+    }
   }
   return undefined;
 }

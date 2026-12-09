@@ -11,7 +11,8 @@ import { wordlist as french } from '@scure/bip39/wordlists/french.js';
 import { wordlist as italian } from '@scure/bip39/wordlists/italian.js';
 import { wordlist as portuguese } from '@scure/bip39/wordlists/portuguese.js';
 import { wordlist as czech } from '@scure/bip39/wordlists/czech.js';
-import { detectSecret, parseInput } from '../src/index.ts';
+import { detectSecret, parseDescriptor, parseInput } from '../src/index.ts';
+import { SLIP39_WORDS } from '../src/slip39.ts';
 
 const SEED = 'abandon ability able about above absent absorb abstract absurd abuse access accident';
 const XPRV = 'xprv9s21ZrQH143K3QTDL4LXw2F7HEK3wJUD2nW2nRk4stbPy6cq3jPPqjiChkVvvNKmPGJxWUtg6LnF5kejMRNNU3TGtRBeJgk33yuGBxrMPHi';
@@ -181,5 +182,118 @@ describe('secret refusal: no false positives', () => {
   it('accepts addresses, outpoints, and a long list of them', () => {
     expect(detectSecret(ADDR)).toBeUndefined();
     expect(detectSecret(`bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr\n${ADDR}\n1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa`)).toBeUndefined();
+  });
+});
+
+const SEED12 = 'legal winner thank year wave sausage worth useful legal winner thank yellow';
+const ADDR2 = 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq';
+const SEED24 = generateMnemonic(english, 256);
+
+describe('secret refusal: seed mixed with other content', () => {
+  it('refuses a seed next to an address, on another line or the same line', () => {
+    expect(detectSecret(`my seed: ${SEED12}\nmy address ${ADDR2}`)).toBe('mnemonic');
+    expect(detectSecret(`${SEED12} ${ADDR2}`)).toBe('mnemonic');
+    expect(parseInput(`my seed: ${SEED12}\nmy address ${ADDR2}`)).toEqual({ type: 'secret', secret: 'mnemonic' });
+  });
+  it('refuses 12 words plus 3 addresses and 24 words plus 5 addresses', () => {
+    const addrs = [ADDR, ADDR2, '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa', '3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy', 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4'];
+    expect(detectSecret([...addrs.slice(0, 3), SEED12].join('\n'))).toBe('mnemonic');
+    expect(detectSecret([SEED12, ...addrs.slice(0, 3)].join('\n'))).toBe('mnemonic');
+    expect(detectSecret([...addrs, SEED24, ...addrs].join('\n'))).toBe('mnemonic');
+    expect(detectSecret(`${addrs.join('\n')}\n${SEED24}`)).toBe('mnemonic');
+  });
+  it('refuses a seed with a typo that is surrounded by addresses', () => {
+    const typo = SEED12.replace('sausage', 'sausagee');
+    expect(detectSecret(`${ADDR}\n${ADDR2}\n${typo}\n${ADDR}\n${ADDR2}`)).toBe('mnemonic');
+  });
+  it('refuses a seed written one word per line between addresses', () => {
+    const lines = SEED12.split(' ').join('\n');
+    expect(detectSecret(`${ADDR}\n${lines}\n${ADDR2}\n${ADDR}`)).toBe('mnemonic');
+  });
+  it('refuses a Chinese seed without spaces on its own line', () => {
+    const zh = generateMnemonic(zhTW).replaceAll(' ', '');
+    expect(detectSecret(`${ADDR}\n${zh}\n${ADDR2}`)).toBe('mnemonic');
+  });
+  it('refuses SLIP-39 shares (20 and 33 words)', () => {
+    const words = (n: number) => SLIP39_WORDS.split(' ').slice(100, 100 + n).join(' ');
+    expect(detectSecret(words(20))).toBe('mnemonic');
+    expect(detectSecret(`share 1: ${words(33)}\n${ADDR}`)).toBe('mnemonic');
+  });
+  it('still accepts address lists with labels, descriptors, listunspent and txid:vout lists', () => {
+    const csv = ['label,address', `savings account,${ADDR}`, `old exchange deposit,${ADDR2}`, `cold storage wallet,1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa`, `business,3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy`].join('\n');
+    expect(detectSecret(csv)).toBeUndefined();
+    const prose = 'The bank said that the exchange will keep my cold wallet address on file, and that the first deposit should arrive before the end of the month. ' + ADDR;
+    expect(detectSecret(prose)).toBeUndefined();
+    const descs = `wpkh([d34db33f/84h/0h/0h]zpub6rFR7y4Q2AijBEqTUquhVz398htDFrtymD9xYYfG1m4wAcvPhXNfE3EfH1r1ADqtfSdVCToUG868RvUUkgDKf31mGDtKsAYz2oz2AGutZYs/0/*)#abcd1234\ntr(${HEX})#abcd1234\nraw(${HEX})`;
+    expect(detectSecret(descs)).toBeUndefined();
+  });
+});
+
+describe('secret refusal: more shapes', () => {
+  it('refuses a hex key inside a descriptor unless it is the tr() key or raw()', () => {
+    expect(detectSecret(`wpkh(${HEX})`)).toBe('hexkey');
+    expect(detectSecret(`pkh(${HEX})`)).toBe('hexkey');
+    expect(detectSecret(`wsh(pk(${HEX}))`)).toBe('hexkey');
+    expect(detectSecret(`tr(${HEX},${HEX})`)).toBe('hexkey');
+    expect(detectSecret(`tr(${HEX})`)).toBeUndefined();
+    expect(detectSecret(`tr([d34db33f/86h/0h/0h]${HEX})`)).toBeUndefined();
+    expect(detectSecret(`raw(${HEX})`)).toBeUndefined();
+  });
+  it('refuses a 128-digit hex BIP-32 seed', () => {
+    expect(detectSecret(HEX + HEX)).toBe('hexkey');
+  });
+  it('refuses an xprv split over lines or in groups, and a WIF split by spaces', () => {
+    const groups = (s: string, n: number) => s.match(new RegExp(`.{1,${n}}`, 'g'))!;
+    expect(detectSecret(groups(XPRV, 6).join(' '))).toBe('xprv');
+    expect(detectSecret(groups(XPRV, 4).join('\n'))).toBe('xprv');
+    expect(detectSecret(XPRV.slice(0, 50) + '\n' + XPRV.slice(50))).toBe('xprv');
+    expect(detectSecret(groups(WIF, 5).join(' '))).toBe('wif');
+    expect(detectSecret(groups(WIFC, 8).join('\n'))).toBe('wif');
+  });
+});
+
+describe('never echoes input fragments', () => {
+  it('descriptor errors carry no part of the input', () => {
+    const Z = 'zpub6rFR7y4Q2AijBEqTUquhVz398htDFrtymD9xYYfG1m4wAcvPhXNfE3EfH1r1ADqtfSdVCToUG868RvUUkgDKf31mGDtKsAYz2oz2AGutZYs';
+    const bad = [
+      'wpkh(03abcdefSECRETFRAGMENT)',
+      'wpkh(xpub6SECRETFRAGMENT' + 'x'.repeat(90) + '/0/*)',
+      `wpkh(${Z}/FRAGMENT/*)`,
+      `wpkh(${Z}/99999999999/*)`,
+      `wpkh(${Z}/1h/*)`,
+      'FRAGMENTfn(abc)',
+      'unknownfn(FRAGMENT)',
+      'wpkh(abcdef1)',
+      'wpkh(0',
+    ];
+    for (const b of bad) {
+      const r = parseInput(b);
+      expect(r.type).toBe('error');
+      expect(JSON.stringify(r)).not.toMatch(/FRAGMENT|SECRET|zpub6rFR|99999999999|abcdef/i);
+      try {
+        parseDescriptor(b);
+      } catch (e) {
+        expect((e as Error).message).not.toMatch(/FRAGMENT|SECRET|zpub6rFR|99999999999|abcdef/i);
+      }
+    }
+  });
+  it('a bad extended key reports no detail', () => {
+    expect(parseInput('xpub' + 'A'.repeat(107))).toEqual({ type: 'error', code: 'bad-xpub' });
+  });
+});
+
+describe('parseInput never throws', () => {
+  it('handles listunspent entries with malformed hex or txid', () => {
+    for (const e of [
+      { txid: 'aa', vout: 0, scriptPubKey: 'zz', amount: 1 },
+      { txid: 'aa'.repeat(32), vout: 0, scriptPubKey: 'abc', amount: 1 },
+      { txid: 'aa'.repeat(32), vout: -1, scriptPubKey: '00', amount: 1 },
+      { txid: 'aa'.repeat(32), vout: 0, scriptPubKey: '00', amount: 'x' },
+    ]) {
+      expect(parseInput(JSON.stringify([e]))).toEqual({ type: 'error', code: 'bad-json' });
+    }
+    expect(parseInput('[null]').type).toBe('error');
+    expect(parseInput('{"descriptors":[null]}').type).toBe('error');
+    expect(parseInput('wpkh(0').type).toBe('error');
   });
 });

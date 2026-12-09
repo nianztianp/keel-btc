@@ -103,6 +103,14 @@ export async function scan(input: ParsedInput, opts: ScanOptions = {}): Promise<
     }
     return p;
   };
+  /** Like lookup, but honours maxScripts: undefined once the cap is reached (sibling checks then stop). */
+  const siblingLookup = (scriptHex: string): Promise<ScriptHistory> | undefined => {
+    if (!histCache.has(scriptHex) && checkedCount >= maxScripts) {
+      limitHit = true;
+      return undefined;
+    }
+    return lookup(scriptHex);
+  };
   /** History for a walked script, or undefined once maxScripts is reached (the scan then winds down). */
   const history = async (t: ScriptTarget): Promise<Checked | undefined> => {
     if (!histCache.has(t.scriptHex) && checkedCount >= maxScripts) {
@@ -290,20 +298,28 @@ export async function scan(input: ParsedInput, opts: ScanOptions = {}): Promise<
       let siblingNote: NoteCode | undefined;
       if (list.length && spent === 0 && isSiblingKind(target.kind)) {
         const sib = siblingScripts(target);
+        let capped = false;
         if (sib) {
-          const hist = await Promise.all(sib.hashed.map((x) => lookup(x.scriptHex)));
-          const revealedHashed = sib.hashed.filter((_, i) => hist[i]!.spentCount + hist[i]!.mempoolSpentCount > 0);
-          let revealedScript = revealedHashed[0]?.scriptHex;
-          if (!revealedScript && sib.p2pk) {
-            const ph = await lookup(sib.p2pk.scriptHex);
-            if (ph.txCount > 0) revealedScript = sib.p2pk.scriptHex;
-          }
-          if (revealedScript) {
-            siblingRevealed = true;
-            siblingEvidence = await evidenceOf(revealedScript);
+          const pending = sib.hashed.map((x) => siblingLookup(x.scriptHex));
+          if (pending.some((x) => !x)) {
+            capped = true;
+            for (const x of pending) x?.catch(() => undefined); // already issued; their result is not used
+          } else {
+            const hist = await Promise.all(pending as Promise<ScriptHistory>[]);
+            const revealedHashed = sib.hashed.filter((_, i) => hist[i]!.spentCount + hist[i]!.mempoolSpentCount > 0);
+            let revealedScript = revealedHashed[0]?.scriptHex;
+            if (!revealedScript && sib.p2pk) {
+              const pp = siblingLookup(sib.p2pk.scriptHex);
+              if (!pp) capped = true;
+              else if ((await pp).txCount > 0) revealedScript = sib.p2pk.scriptHex;
+            }
+            if (revealedScript) {
+              siblingRevealed = true;
+              siblingEvidence = await evidenceOf(revealedScript);
+            }
           }
         }
-        if (!sib?.p2pk) siblingNote = 'SIBLING_CHECK_LIMITED';
+        if (capped || !sib?.p2pk) siblingNote = 'SIBLING_CHECK_LIMITED';
       }
 
       const cls = classify(target.kind, h, declared, siblingRevealed);
@@ -344,6 +360,10 @@ export async function scan(input: ParsedInput, opts: ScanOptions = {}): Promise<
     }),
   );
 
+  if (limitHit && !warnings.includes(`script-limit:${maxScripts}`)) {
+    warnings.push(`script-limit:${maxScripts}`);
+    partial = true;
+  }
   for (const w of new Set(input.type === 'items' && input.ignored.length ? ['ignored-tokens'] : [])) warnings.push(w);
   return buildReport({
     network,
