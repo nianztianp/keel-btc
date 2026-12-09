@@ -1,0 +1,12 @@
+{
+  "name": "@keel-btc/loan",
+  "version": "0.1.0",
+  "description": "Pure math for Bitcoin-backed loans: LTV, margin-call and liquidation prices, top-ups, interest drift.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": { ".": "./src/index.ts" },
+  "sideEffects": false,
+  "scripts": { "typecheck": "tsc --noEmit -p ." }
+}

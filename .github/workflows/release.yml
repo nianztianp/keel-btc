@@ -1,0 +1,39 @@
+name: release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm test
+      - run: pnpm build
+      - name: Build is reproducible
+        run: |
+          sha256sum packages/web/dist/index.html | tee first.txt
+          pnpm --filter @keel-btc/web build > /dev/null
+          sha256sum -c first.txt
+      - name: Collect release files
+        run: |
+          mkdir release
+          cp packages/web/dist/index.html release/keel.html
+          cp packages/cli/dist/keel.js release/keel.js
+          cd release
+          sha256sum keel.html keel.js | tee SHA256SUMS
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release/keel.html
+            release/keel.js
+            release/SHA256SUMS
+          generate_release_notes: true
