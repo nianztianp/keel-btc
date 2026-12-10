@@ -141,11 +141,31 @@ function exemptHex64(text: string, start: number, end: number): boolean {
   return /(?<![a-z])tr\(\s*(\[[^\]]*\]\s*)?$/.test(before);
 }
 
+/** Two or more hex groups separated only by spaces, colons or dashes. */
+const HEX_GROUP = '(?<![A-Za-z0-9])[0-9a-fA-F]{1,128}(?![A-Za-z0-9])';
+const HEX_GROUPS = new RegExp(`${HEX_GROUP}(?:[ \\t:\\-]+${HEX_GROUP})+`, 'g');
+
+/** A key written in groups (4x16, 8x8, bytes with colons...): rejoin consecutive groups and test the total length. */
+function groupedHex(text: string): boolean {
+  for (const m of text.matchAll(HEX_GROUPS)) {
+    const groups = m[0].split(/[ \t:\-]+/).filter(Boolean);
+    for (let i = 0; i < groups.length - 1; i++) {
+      let len = 0;
+      for (let j = i; j < groups.length && len < 128; j++) {
+        len += groups[j]!.length;
+        if (j > i && (len === 64 || len === 128)) return true;
+      }
+    }
+  }
+  return false;
+}
+
 function hexKind(text: string): SecretKind | undefined {
   if (HEX128.test(text)) return 'hexkey'; // BIP-32 master seed
   for (const m of text.matchAll(HEX64)) {
     if (!exemptHex64(text, m.index!, m.index! + 64)) return 'hexkey';
   }
+  if (groupedHex(text)) return 'hexkey';
   return undefined;
 }
 
@@ -285,12 +305,47 @@ function tokensMnemonic(tokens: string[], windows: boolean): boolean {
   return false;
 }
 
+// ---- Japanese without separators -------------------------------------------
+
+let JA_WORDS: Set<string> | undefined;
+let JA_MAX = 0;
+const KANA_RUN = /[\u3041-\u3096\u3099\u309a\u30fc]{12,}/g;
+
+/** Fold katakana to hiragana so a seed typed in katakana still matches the wordlist. */
+const foldKana = (s: string) => s.replace(/[\u30a1-\u30f6]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60));
+
+/**
+ * A Japanese BIP-39 seed written with no separators is one long run of kana. Segment each run
+ * against the wordlist (dynamic programming): if the whole run splits into wordlist words, and
+ * at least 12 of them, it is a seed. Ordinary Japanese text does not split into 12 list words.
+ */
+function japaneseRunMnemonic(text: string): boolean {
+  if (!JA_WORDS) {
+    JA_WORDS = new Set(japanese.map(norm));
+    for (const w of JA_WORDS) JA_MAX = Math.max(JA_MAX, w.length);
+  }
+  const folded = foldKana(text.replace(/[\s\u3000]/g, '').normalize('NFKD'));
+  for (const m of folded.matchAll(KANA_RUN)) {
+    const run = m[0];
+    const best: number[] = new Array(run.length + 1).fill(-1); // most words that exactly cover run[0..i)
+    best[0] = 0;
+    for (let i = 1; i <= run.length; i++) {
+      for (let l = 1; l <= JA_MAX && l <= i; l++) {
+        const prev = best[i - l]!;
+        if (prev >= 0 && JA_WORDS.has(run.slice(i - l, i))) best[i] = Math.max(best[i]!, prev + 1);
+      }
+    }
+    if (best[run.length]! >= 12) return true;
+  }
+  return false;
+}
+
 function mnemonicKind(text: string): SecretKind | undefined {
   // The whole input, then every line, then every window of consecutive tokens inside a field
   // (split at commas and line ends), so a seed pasted next to addresses, labels or other text is
   // still caught. Windows never span fields: labels in a CSV are not a seed.
   const all = mnemonicTokens(text);
-  if (tokensMnemonic(all, false) || hanMnemonic(text) || slip39Kind(all) || checksumWindow(all)) return 'mnemonic';
+  if (tokensMnemonic(all, false) || hanMnemonic(text) || japaneseRunMnemonic(text) || slip39Kind(all) || checksumWindow(all)) return 'mnemonic';
   for (const line of text.split(/\r?\n/)) {
     if (!line.trim()) continue;
     if (tokensMnemonic(mnemonicTokens(line), false) || hanMnemonic(line)) return 'mnemonic';

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chainLabelName, descriptorsForXpub, deriveScript, parseDescriptor, parseExtendedKey } from '../src/index.ts';
+import { chainLabelName, DescriptorError, descriptorsForXpub, deriveScript, parseDescriptor, parseExtendedKey, parseInput } from '../src/index.ts';
 
 const ZPUB84 = 'zpub6rFR7y4Q2AijBEqTUquhVz398htDFrtymD9xYYfG1m4wAcvPhXNfE3EfH1r1ADqtfSdVCToUG868RvUUkgDKf31mGDtKsAYz2oz2AGutZYs';
 const XPUB44 = 'xpub6BosfCnifzxcFwrSzQiqu2DBVTshkCXacvNsWGYJVVhhawA7d4R5WSWGFNbi8Aw6ZRc1brxMyWMzG3DSSSSoekkudhUd9yLb6qx39T9nMdj';
@@ -20,13 +20,28 @@ describe('descriptor validation', () => {
     expect(() => parseDescriptor(`wpkh(${ZPUB84}/<0;1;1>/*)`)).toThrow(/duplicate/);
     expect(() => parseDescriptor(`wpkh(${ZPUB84}/<0;1>/*)`)).not.toThrow();
   });
-  it('limits multisig sizes: 15 keys in sh, 20 in wsh', () => {
+  it('limits multisig sizes: 15 keys in sh, 16 in wsh', () => {
     const keys = (n: number) => Array.from({ length: n }, () => C1).join(',');
     expect(() => parseDescriptor(`sh(multi(2,${keys(15)}))`)).not.toThrow();
     expect(() => parseDescriptor(`sh(multi(2,${keys(16)}))`)).toThrow(/more than 15/);
-    expect(() => parseDescriptor(`wsh(multi(2,${keys(20)}))`)).not.toThrow();
-    expect(() => parseDescriptor(`wsh(multi(2,${keys(21)}))`)).toThrow(/more than 20/);
-    expect(() => parseDescriptor(`sh(wsh(multi(2,${keys(20)})))`)).not.toThrow();
+    expect(() => parseDescriptor(`wsh(multi(2,${keys(16)}))`)).not.toThrow();
+    for (const n of [17, 20, 21]) {
+      expect(() => parseDescriptor(`wsh(multi(2,${keys(n)}))`)).toThrow(/more than 16/);
+      expect(() => parseDescriptor(`multi(2,${keys(n)})`)).toThrow(/more than 16/);
+    }
+    expect(() => parseDescriptor(`sh(wsh(multi(2,${keys(16)})))`)).not.toThrow();
+  });
+  it('rejects tr() with an uncompressed key, and keys that are not on the curve, at parse time', () => {
+    expect(() => parseDescriptor(`tr(${U})`)).toThrow(/uncompressed/);
+    expect(() => parseDescriptor(`tr(${'11'.repeat(32)})`)).toThrow(DescriptorError);
+    expect(() => parseDescriptor(`wpkh(02${'11'.repeat(32)})`)).toThrow(DescriptorError);
+    for (const d of [`tr(${U})`, `wsh(multi(2,${Array(17).fill(C1).join(',')}))`]) {
+      const r = parseInput(d);
+      expect(r.type).toBe('error');
+      expect(JSON.stringify(r)).not.toContain(C1);
+    }
+    expect(parseInput(`tr(${U})`)).toEqual({ type: 'error', code: 'uncompressed-key' });
+    expect(parseInput(`wsh(multi(2,${Array(17).fill(C1).join(',')}))`)).toEqual({ type: 'error', code: 'too-many-keys' });
   });
   it('validates key origins', () => {
     expect(() => parseDescriptor(`wpkh([d34db33f/84h/0h/0']${ZPUB84}/0/*)`)).not.toThrow();

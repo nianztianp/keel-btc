@@ -53,9 +53,12 @@ const XPUB_TEMPLATES: Record<XpubKind, (k: string) => string> = {
   p2tr: (k) => `tr(${k}/<0;1>/*)`,
 };
 
+export type ScanErrorCode = 'no-backend' | 'limit' | 'backend' | 'xpub-type-unknown';
+
 export class ScanError extends Error {
-  readonly code: 'no-backend' | 'limit' | 'backend';
-  constructor(code: 'no-backend' | 'limit' | 'backend', cause?: unknown) {
+  /** `xpub-type-unknown`: a plain xpub/tpub showed no activity in any script type, so the type must be chosen by the user. */
+  readonly code: ScanErrorCode;
+  constructor(code: ScanErrorCode, cause?: unknown) {
     super(code, { cause });
     this.name = 'ScanError';
     this.code = code;
@@ -227,21 +230,22 @@ export async function scan(input: ParsedInput, opts: ScanOptions = {}): Promise<
     if (opts.xpubKinds?.length) kinds = opts.xpubKinds;
     else if (input.key.implies === 'p2wpkh' || input.key.implies === 'p2sh-p2wpkh') kinds = [input.key.implies];
     else {
-      // xpub/tpub do not say which script type they are for: probe the first receive addresses.
+      // xpub/tpub do not say which script type they are for: probe the first receive and change addresses.
       progress('detect');
       const candidates: XpubKind[] = ['p2wpkh', 'p2tr', 'p2pkh', 'p2sh-p2wpkh'];
       kinds = [];
       for (const k of candidates) {
         const d = descriptorsForXpub(input.key, [k])[0]!;
-        const probes: ScriptTarget[] = [0, 1, 2].map((i) => targetOf(deriveScript(d, 0, i, network)));
+        const probes: ScriptTarget[] = [
+          ...[0, 1, 2, 3, 4].map((i) => targetOf(deriveScript(d, 0, i, network))),
+          ...[0, 1].map((i) => targetOf(deriveScript(d, 1, i, network))),
+        ];
         const res = await histories(probes);
         if (res.some((r) => r.history!.txCount > 0)) kinds.push(k);
         if (limitHit) break;
       }
-      if (!kinds.length) {
-        kinds = ['p2pkh'];
-        warnings.push('xpub-type-unknown');
-      }
+      // Never guess: reporting "nothing exposed" for a type we did not actually find would be false comfort.
+      if (!kinds.length) throw new ScanError(limitHit ? 'limit' : 'xpub-type-unknown');
     }
     derivedKinds = kinds;
     for (const [i, d] of descriptorsForXpub(input.key, kinds).entries()) if (!limitHit) await walk(d, kinds[i]!);
@@ -263,8 +267,17 @@ export async function scan(input: ParsedInput, opts: ScanOptions = {}): Promise<
     seen.add(c.target.scriptHex);
     return (c.history?.txCount ?? 0) > 0 || presetUtxos.has(c.target.scriptHex);
   });
-  const evidenceOf = (scriptHex: string): Promise<Evidence | undefined> =>
-    wrap(backend.findRevealingSpend(scriptHex)).catch(() => undefined);
+  let evidenceFailures = 0;
+  /** The revealing spend, undefined when there is none, or 'failed' when the lookup itself failed (then the result is partial). */
+  const evidenceOf = async (scriptHex: string): Promise<Evidence | undefined | 'failed'> => {
+    try {
+      return await wrap(backend.findRevealingSpend(scriptHex));
+    } catch (e) {
+      if (e instanceof ScanError && e.cause instanceof BackendError && e.cause.code === 'aborted') throw e;
+      evidenceFailures++;
+      return 'failed';
+    }
+  };
 
   await Promise.all(
     used.map(async ({ target, history: h }) => {
@@ -296,6 +309,7 @@ export async function scan(input: ParsedInput, opts: ScanOptions = {}): Promise<
       let siblingEvidence: Evidence | undefined;
       let siblingRevealed = false;
       let siblingNote: NoteCode | undefined;
+      let siblingEvidenceFailed = false;
       if (list.length && spent === 0 && isSiblingKind(target.kind)) {
         const sib = siblingScripts(target);
         let capped = false;
@@ -315,7 +329,9 @@ export async function scan(input: ParsedInput, opts: ScanOptions = {}): Promise<
             }
             if (revealedScript) {
               siblingRevealed = true;
-              siblingEvidence = await evidenceOf(revealedScript);
+              const ev = await evidenceOf(revealedScript);
+              siblingEvidence = ev === 'failed' ? undefined : ev;
+              siblingEvidenceFailed = ev === 'failed';
             }
           }
         }
@@ -332,10 +348,11 @@ export async function scan(input: ParsedInput, opts: ScanOptions = {}): Promise<
       const notes: NoteCode[] = [...cls.notes];
       if (cls.ruleId === 'KEY_SPENT_ELSEWHERE') {
         evidence = siblingEvidence;
-        if (!evidence) notes.push('EVIDENCE_NOT_FOUND');
+        if (!evidence && !siblingEvidenceFailed) notes.push('EVIDENCE_NOT_FOUND');
       } else if (cls.ruleId === 'REUSE_SPENT' || cls.ruleId === 'SCRIPT_REVEALED' || (notes.includes('ALSO_DECLARED') && spent > 0)) {
-        evidence = await evidenceOf(target.scriptHex);
-        if (!evidence) notes.push('EVIDENCE_NOT_FOUND');
+        const ev = await evidenceOf(target.scriptHex);
+        evidence = ev === 'failed' ? undefined : ev;
+        if (!evidence && ev !== 'failed') notes.push('EVIDENCE_NOT_FOUND');
       }
       if (cls.ruleId === 'HIDDEN' && siblingNote) notes.push(siblingNote);
       if (aggregated) notes.push('AGGREGATED');
@@ -360,6 +377,10 @@ export async function scan(input: ParsedInput, opts: ScanOptions = {}): Promise<
     }),
   );
 
+  if (evidenceFailures) {
+    warnings.push(`evidence-lookup-failed:${evidenceFailures}`);
+    partial = true;
+  }
   if (limitHit && !warnings.includes(`script-limit:${maxScripts}`)) {
     warnings.push(`script-limit:${maxScripts}`);
     partial = true;

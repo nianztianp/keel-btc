@@ -88,8 +88,10 @@ describe('raw public keys', () => {
       expect(r).toEqual({ type: 'error', code: 'raw-pubkey' });
     }
   });
-  it('is accepted when wrapped in a descriptor', () => {
-    expect(parseInput(`wpkh(${k33})`)).toMatchObject({ type: 'descriptors' });
-    expect(parseInput(`pkh(${k33})`)).toMatchObject({ type: 'descriptors' });
+  it('is accepted when wrapped in a descriptor (a key that is on the curve)', () => {
+    const real = '0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798';
+    expect(parseInput(`wpkh(${real})`)).toMatchObject({ type: 'descriptors' });
+    expect(parseInput(`pkh(${real})`)).toMatchObject({ type: 'descriptors' });
+    expect(parseInput(`wpkh(${k33})`)).toMatchObject({ type: 'error', code: 'descriptor' }); // not a point on the curve
   });
 });

@@ -66,6 +66,49 @@ describe('keel CLI', () => {
     expect(await main(['loan', '--preset', 'typical-50-70-80', '--lang', 'ja'], x)).toBe(0);
     expect(out.join('\n')).toContain('強制清算価格');
   });
+  it('exits 2 with a --type hint for an xpub with no activity, never "nothing exposed"', async () => {
+    const none = { chain_stats: { tx_count: 0, spent_txo_count: 0, funded_txo_count: 0 }, mempool_stats: { tx_count: 0, spent_txo_count: 0, funded_txo_count: 0 } };
+    vi.stubGlobal('fetch', async (url: string) => new Response(JSON.stringify(url.includes('/txs') ? [] : none), { status: 200 }));
+    try {
+      const { x, out, err } = io();
+      const xpub = 'xpub6BgBgsespWvERF3LHQu6CnqdvfEvtMcQjYrcRzx53QJjSxarj2afYWcLteoGVky7D3UKDP9QyrLprQ3VCECoY49yfdDEHGCtMMj92pReUsQ';
+      expect(await main(['scan', xpub, '--backend', 'http://localhost:1/api'], x)).toBe(2);
+      expect(err.join()).toContain('--type');
+      expect(out.join()).not.toMatch(/None of these|nothing/i);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it('says --onion alone does not use Tor', async () => {
+    const { x, err, out } = io();
+    await main(['scan', 'bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu', '--onion', '--backend', 'http://localhost:1/api'], x);
+    expect(err.join()).toContain('torsocks');
+    const h = io();
+    await main(['--help'], h.x);
+    expect(h.out.join()).toMatch(/does NOT use Tor by itself/);
+    void out;
+  });
+  it('notes once that a 3... address cannot be matched against other address types', async () => {
+    const stats = { chain_stats: { tx_count: 1, spent_txo_count: 0, funded_txo_count: 1 }, mempool_stats: { tx_count: 0, spent_txo_count: 0, funded_txo_count: 0 } };
+    vi.stubGlobal('fetch', async (url: string) => {
+      const body = url.endsWith('/utxo') ? [{ txid: 'aa'.repeat(32), vout: 0, value: 5000, status: { confirmed: true } }] : url.includes('/txs') ? [] : stats;
+      return new Response(JSON.stringify(body), { status: 200 });
+    });
+    try {
+      const { x, out } = io();
+      await main(['scan', '3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy', '3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy', '--backend', 'http://localhost:1/api'], x);
+      expect(out.join('\n').split('cannot tell whether the same key was also used').length - 1).toBe(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it('rounds trigger prices up, never down', async () => {
+    const a = io();
+    // 50000 / (3 * 0.8) = 20833.33...
+    expect(await main(['loan', '--collateral', '3', '--loan', '50000', '--price', '50000', '--target', '50', '--liquidation', '80'], a.x)).toBe(0);
+    expect(a.out.join('\n')).toContain('$20,834');
+    expect(a.out.join('\n')).not.toContain('$20,833');
+  });
   it('computes a loan from flags and validates them', async () => {
     const a = io();
     expect(

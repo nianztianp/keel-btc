@@ -364,6 +364,7 @@ function describeError(e: unknown, t: (k: string, v?: Record<string, string | nu
   if (aborted) return t('scan.cancelled');
   if (e instanceof ScanError) {
     if (e.code === 'limit') return t('scan.limit');
+    if (e.code === 'xpub-type-unknown') return t('error.xpub-type-unknown');
     const c = e.cause;
     if (c instanceof BackendError) {
       if (c.code === 'aborted') return t('scan.cancelled');

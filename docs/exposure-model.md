@@ -41,7 +41,7 @@ From a plain address Keel cannot know the public key, so it cannot build the P2P
 
 ## Evidence
 
-For `REUSE_SPENT` and `SCRIPT_REVEALED`, Keel searches the script's history (newest first, up to about 100 transactions) for an input that spends from it and reports it as evidence: a transaction that revealed the key (the backend does not say it was the first). For `KEY_SPENT_ELSEWHERE` the evidence is looked up on the sibling script that revealed the key. If nothing is found in that window, the note `EVIDENCE_NOT_FOUND` is added; the classification still holds, because the backend's spent counter is authoritative.
+For `REUSE_SPENT` and `SCRIPT_REVEALED`, Keel searches the script's history (newest first, up to about 100 transactions) for an input that spends from it and reports it as evidence: a transaction that revealed the key (the backend does not say it was the first). For `KEY_SPENT_ELSEWHERE` the evidence is looked up on the sibling script that revealed the key. If nothing is found in that window, the note `EVIDENCE_NOT_FOUND` is added; the classification still holds, because the backend's spent counter is authoritative. If the evidence lookup itself fails (rate limit, timeout), no `EVIDENCE_NOT_FOUND` note is added; the report gets the warning `evidence-lookup-failed:<n>` and is marked partial. A cancelled scan stops instead.
 
 ## Notes
 
@@ -61,12 +61,12 @@ When a backend refuses to list the UTXOs of a script (`BackendError` `too-many-u
 
 ## Limits and partial results
 
-`Report.partial` is `true` when an aggregated row was used, a server refusal dropped a script, or the script cap (`maxScripts`, default 5000) stopped the scan. In the last case the scan returns what it found and adds the warning `script-limit:<n>`; it no longer throws.
+`Report.partial` is `true` when an aggregated row was used, a server refusal dropped a script, an evidence lookup failed, or the script cap (`maxScripts`, default 5000) stopped the scan. In the last case the scan returns what it found and adds the warning `script-limit:<n>`; it no longer throws.
 
 ## How a wallet is scanned
 
 1. Parse the input (secrets are refused first).
-2. For a plain `xpub`/`tpub`, probe the first 3 receive addresses of BIP44/49/84/86 to find the types in use (or use `--type`).
+2. For a plain `xpub`/`tpub`, probe receive addresses 0-4 and change addresses 0-1 of BIP44/49/84/86 to find the types in use (or use `--type`). If none shows activity Keel does not guess: the scan fails with `ScanError` code `xpub-type-unknown` (CLI exit code 2) and asks the user to choose the type, so an empty probe is never reported as "nothing exposed".
 3. Walk each chain (receive and change, or every multipath branch) until `gap` consecutive unused scripts.
 4. For each used script, fetch UTXOs (skipped when funded = spent), check the sibling forms of its key, and look for evidence.
 5. Classify each UTXO and total them by rule.
@@ -74,3 +74,7 @@ When a backend refuses to list the UTXOs of a script (`BackendError` `too-many-u
 ## Changing the rules
 
 Open a PR that edits `rules/v1.json`, adds a test case in `packages/exposure/test/scan.test.ts`, and updates this document. A breaking change to semantics bumps the version (`rules/v2.json`).
+
+## Descriptor limits
+
+Multisig descriptors are accepted with up to 15 keys inside `sh()` and 16 otherwise (17 to 20 keys are valid on chain but the script builder Keel uses cannot produce them). `tr()` accepts only compressed or x-only keys. Keys that are not valid curve points are rejected when the descriptor is read. These are reported as friendly parse errors (`too-many-keys`, `uncompressed-key`, `descriptor`) that never quote the input.
