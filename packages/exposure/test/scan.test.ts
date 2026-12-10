@@ -10,6 +10,8 @@ import {
   reportToCsv,
   RULES,
   scan,
+  ScanError,
+  BackendError,
   formatBtc,
   addressToScript,
   siblingScripts,
@@ -111,10 +113,26 @@ describe('scan with a fixture backend', () => {
     expect(r.utxos[0]).toMatchObject({ ruleId: 'P2TR_KEYPATH', status: 'exposed', notes: ['TR_SCRIPT_PATH'] });
   });
 
-  it('warns when an xpub has no history at all', async () => {
-    const r = await scan(parseInput(XPUB86), { backend: createFixtureBackend({ scripts: {} }), gapLimit: 3 });
-    expect(r.warnings).toContain('xpub-type-unknown');
+  it('refuses to guess the type of an xpub with no history: asks the user to choose', async () => {
+    const backend = createFixtureBackend({ scripts: {} });
+    const err = await scan(parseInput(XPUB86), { backend, gapLimit: 3 }).catch((e) => e);
+    expect(err).toBeInstanceOf(ScanError);
+    expect(err.code).toBe('xpub-type-unknown');
+    // 4 types x (5 receive + 2 change) probes
+    expect(backend.calls).toBe(28);
+    // choosing the type explicitly still works and reports an empty wallet
+    const r = await scan(parseInput(XPUB86), { backend, gapLimit: 3, xpubKinds: ['p2tr'] });
     expect(r.utxos).toEqual([]);
+  });
+
+  it('detects the type from a change address or a later receive address', async () => {
+    const [d] = descriptorsForXpub(parseExtendedKey(XPUB86), ['p2tr']);
+    for (const [chain, i] of [[1, 1], [0, 4]] as const) {
+      const sc = hex.encode(deriveScript(d!, chain, i, 'mainnet').script);
+      const backend = createFixtureBackend({ scripts: { [sc]: { history: h(1), utxos: [{ txid: T, vout: 0, value: 1000, confirmed: true }] } } });
+      const r = await scan(parseInput(XPUB86), { backend });
+      expect(r.derivedKinds).toEqual(['p2tr']);
+    }
   });
 
   it('marks everything exposed when the xpub was shared', async () => {
@@ -341,5 +359,36 @@ describe('addresses and outpoints on the same script', () => {
     });
     const r = await scan(parseInput(`${addr}\n${T}:0`), { backend });
     expect(r.utxos.map((u) => u.value).sort()).toEqual([100, 200]);
+  });
+});
+
+describe('evidence lookup failures', () => {
+  const reused = () =>
+    createFixtureBackend({
+      scripts: { [s84(0, 0)]: { history: h(2, 1), utxos: [{ txid: T, vout: 0, value: 1000, confirmed: true }] } },
+    });
+  const failing = (code: 'rate-limited' | 'network' | 'aborted') => {
+    const b = reused();
+    b.findRevealingSpend = async () => {
+      throw new BackendError(code);
+    };
+    return b;
+  };
+  it('marks the report partial, warns, and does not claim "evidence not found"', async () => {
+    const r = await scan(parseInput(ZPUB84), { backend: failing('rate-limited'), gapLimit: 3 });
+    expect(r.utxos[0]).toMatchObject({ ruleId: 'REUSE_SPENT', status: 'exposed' });
+    expect(r.utxos[0]!.notes).not.toContain('EVIDENCE_NOT_FOUND');
+    expect(r.partial).toBe(true);
+    expect(r.warnings).toContain('evidence-lookup-failed:1');
+  });
+  it('still says "not found" when the lookup worked and found nothing', async () => {
+    const r = await scan(parseInput(ZPUB84), { backend: reused(), gapLimit: 3 });
+    expect(r.utxos[0]!.notes).toContain('EVIDENCE_NOT_FOUND');
+    expect(r.partial).toBe(false);
+  });
+  it('propagates an abort instead of swallowing it', async () => {
+    const err = await scan(parseInput(ZPUB84), { backend: failing('aborted'), gapLimit: 3 }).catch((e) => e);
+    expect(err).toBeInstanceOf(ScanError);
+    expect((err as ScanError).cause).toMatchObject({ code: 'aborted' });
   });
 });

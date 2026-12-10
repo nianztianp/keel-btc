@@ -1,7 +1,15 @@
 name: pages
-# Publishes the single-file web app to GitHub Pages on every push to main.
-# The page is the same reproducible build as the release's keel.html.
+# Serves the latest release's keel.html on GitHub Pages, after checking it against that
+# release's SHA256SUMS. Nothing is built here: the Pages site is the release asset.
+# A release created with GITHUB_TOKEN does not emit `release` events, so the workflow_run
+# trigger (the release workflow finishing) is what normally fires this. If that run skipped
+# the release (version already released), this just redeploys the latest release.
 on:
+  release:
+    types: [published]
+  workflow_run:
+    workflows: [release]
+    types: [completed]
   push:
     branches: [main]
   workflow_dispatch:
@@ -14,24 +22,22 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build:
+    # on workflow_run, only continue when the release workflow succeeded
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm test
-      - run: pnpm --filter @keel-btc/web build
-      - name: Prepare site
+      - name: Download and verify the latest release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          mkdir site
-          cp packages/web/dist/index.html site/index.html
+          mkdir dl site
+          gh release download --dir dl --pattern keel.html --pattern SHA256SUMS
+          (cd dl && grep ' keel.html$' SHA256SUMS | sha256sum -c -)
+          cp dl/keel.html site/index.html
           touch site/.nojekyll
           sha256sum site/index.html
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
         with:
           path: site
   deploy:
@@ -42,4 +48,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5

@@ -24,6 +24,8 @@ export type ParseErrorCode =
   | 'bad-xpub'
   | 'raw-pubkey'
   | 'descriptor'
+  | 'uncompressed-key'
+  | 'too-many-keys'
   | 'too-many'
   | 'bad-json';
 
@@ -57,7 +59,10 @@ function parseDescriptors(lines: string[]): ParsedInput {
       descriptors.push(parseDescriptor(line));
     } catch (e) {
       // DescriptorError details are fixed phrases; anything else could quote the input.
-      if (e instanceof DescriptorError) return { type: 'error', code: 'descriptor', detail: e.message };
+      if (e instanceof DescriptorError) {
+        if (e.code === 'uncompressed-key' || e.code === 'too-many-keys') return { type: 'error', code: e.code };
+        return { type: 'error', code: 'descriptor', detail: e.message };
+      }
       return { type: 'error', code: 'descriptor', detail: 'syntax' };
     }
   }

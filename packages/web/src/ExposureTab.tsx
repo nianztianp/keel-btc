@@ -36,7 +36,9 @@ function loadPrefs(): BackendPrefs {
   const onion = location.hostname.endsWith('.onion');
   try {
     const p = JSON.parse(localStorage.getItem('keel.backend') ?? 'null') as BackendPrefs | null;
-    if (p && ['own', 'tor', 'clearnet', 'offline'].includes(p.mode)) return p;
+    // A public server is never remembered: an old 'clearnet' value falls back to own node.
+    if (p && p.mode === 'clearnet') return { mode: onion ? 'tor' : 'own', url: typeof p.url === 'string' ? p.url : '' };
+    if (p && ['own', 'tor', 'offline'].includes(p.mode)) return p;
   } catch {
     /* ignore */
   }
@@ -68,8 +70,10 @@ export function ExposureTab() {
   const network: Network = 'network' in parsed && parsed.network !== 'mainnet' ? (parsed.network === 'regtest' ? 'regtest' : testNet) : 'mainnet';
 
   useEffect(() => {
+    // Choosing clearnet is per visit: keep the last remembered own-node/Tor choice (and URL) instead.
+    const saved: BackendPrefs = prefs.mode === 'clearnet' ? { mode: 'own', url: prefs.url } : prefs;
     try {
-      localStorage.setItem('keel.backend', JSON.stringify(prefs));
+      localStorage.setItem('keel.backend', JSON.stringify(saved));
     } catch {
       /* ignore */
     }
@@ -360,6 +364,7 @@ function describeError(e: unknown, t: (k: string, v?: Record<string, string | nu
   if (aborted) return t('scan.cancelled');
   if (e instanceof ScanError) {
     if (e.code === 'limit') return t('scan.limit');
+    if (e.code === 'xpub-type-unknown') return t('error.xpub-type-unknown');
     const c = e.cause;
     if (c instanceof BackendError) {
       if (c.code === 'aborted') return t('scan.cancelled');

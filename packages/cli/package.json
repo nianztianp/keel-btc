@@ -1,6 +1,6 @@
 {
   "name": "@keel-btc/cli",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "keel: private Bitcoin quantum exposure scanner and loan margin-call calculator for the terminal",
   "license": "MIT",
   "type": "module",

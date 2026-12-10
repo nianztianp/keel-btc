@@ -236,11 +236,11 @@ function LoanResultView({ input, r, currency, locale }: { input: LoanInput; r: L
         <Kpi label={t('loan.ltvNow')} value={pct(r.ltv, locale)} sub={<StatusPill s={r.status} />} />
         <Kpi
           label={t('loan.callAt')}
-          value={r.callPrice !== null ? m(r.callPrice) : t('loan.notDisclosed')}
+          value={r.callPrice !== null ? m(r.callPrice, true) : t('loan.notDisclosed')}
           sub={r.dropToCall !== null ? away(r.dropToCall) : ''}
           tone="call"
         />
-        <Kpi label={t('loan.liqAt')} value={m(r.liquidationPrice)} sub={away(r.dropToLiquidation)} tone="liquidation" />
+        <Kpi label={t('loan.liqAt')} value={m(r.liquidationPrice, true)} sub={away(r.dropToLiquidation)} tone="liquidation" />
       </div>
       <div class="stack tight">
         <p>
@@ -305,8 +305,8 @@ function LoanResultView({ input, r, currency, locale }: { input: LoanInput; r: L
                     <td class="nw" data-label={t('loan.proj.days')}>{t('loan.proj.daysN', { n: p.days, count: p.days })}</td>
                     <td class="num" data-label={t('loan.proj.balance')}>{m(p.loan)}</td>
                     <td class="num" data-label={t('loan.table.ltv')}>{pct(p.ltv, locale)}</td>
-                    <td class="num" data-label={t('loan.callAt')}>{p.callPrice !== null ? m(p.callPrice) : '—'}</td>
-                    <td class="num" data-label={t('loan.liqAt')}>{m(p.liquidationPrice)}</td>
+                    <td class="num" data-label={t('loan.callAt')}>{p.callPrice !== null ? m(p.callPrice, true) : '—'}</td>
+                    <td class="num" data-label={t('loan.liqAt')}>{m(p.liquidationPrice, true)}</td>
                   </tr>
                 ))}
               </tbody>

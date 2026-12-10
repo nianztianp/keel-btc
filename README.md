@@ -30,7 +30,7 @@ Single-address checkers already exist. Keel covers the step after "am I exposed?
 
 ## Use it
 
-**In your browser.** Open https://nianztianp.github.io/keel-btc/. It is the same single file as the release, published by GitHub Actions from `main`; the page loads nothing else and sends nothing until you start a check. Browsers block a hosted (https) page from reaching a node at a plain `http://` address on your network, so for your own node at home use the downloaded file below, or give the node an https address.
+**In your browser.** Open https://nianztianp.github.io/keel-btc/. The Pages site serves the latest release's `keel.html`, verified against that release's `SHA256SUMS` before deploy. The page has no third-party scripts and makes no requests until you start a check, and then only to the server you chose. Browsers block a hosted (https) page from reaching a node at a plain `http://` address on your network, so for your own node at home use the downloaded file below, or give the node an https address.
 
 **Web app.** Download `keel.html` from the [latest release](../../releases), check its SHA-256 against `SHA256SUMS`, and open it. It is one self-contained file with a strict Content-Security-Policy, and it works offline. Releases are built by GitHub Actions from the tagged commit. CI checks that two consecutive builds of the web app on the same runner give byte-identical output. Reproducibility across different machines is a goal, supported by a pinned lockfile, but it is not guaranteed or checked; you can try it yourself and compare hashes (`pnpm install --frozen-lockfile && pnpm build && sha256sum packages/web/dist/index.html`).
 
@@ -53,7 +53,8 @@ keel scan zpub6r... --backend http://umbrel.local:3006/api
 export KEEL_ESPLORA=http://umbrel.local:3006/api
 keel scan "wpkh([d34db33f/84h/0h/0h]xpub.../<0;1>/*)#checksum"
 
-# over Tor
+# over Tor: --onion only selects mempool.space's .onion address;
+# run under torsocks (or another Tor-aware proxy) so the traffic really goes through Tor
 torsocks keel scan bc1q... --onion
 
 # Bitcoin Core, fully offline (classifies by type; cannot see spend history)
@@ -123,9 +124,9 @@ Bitcoin primitives come from the audited [`@scure`](https://github.com/paulmillr
 ## Privacy and security
 
 - **No secrets, ever.** BIP-39 seed phrases (all ten wordlists, separated any way, with a few typos, also when mixed with other text or addresses), SLIP-39 shares (20 or 33 words), WIF and mini private keys, xprv/zprv (even with a bad checksum, or split over lines or groups), and bare 64-digit or 128-digit hex keys are refused and cleared before anything else happens. Old Electrum-format seeds (a different wordlist) are not recognised. Unrecognised tokens and parts of the input are never echoed back, not even in error messages.
-- **No backend.** The web app is static. The only network requests are the lookups to the backend you choose. There are no analytics, no cookies and no remote fonts. Your language and backend choice are kept in `localStorage`; your input is not.
+- **No backend.** The web app is static. It has no third-party scripts and makes no network requests until you start a check, and then only to the server you chose. There are no analytics, no cookies and no remote fonts. Your language and backend choice are kept in `localStorage`; your input is not.
 - **Explicit backend choice.** Own node first, then Tor, then clearnet only after a warning (and a checkbox for wallet-level scans).
-- **Strict CSP.** Scripts and style elements must match the page's own hashes, and network access is allowed only for lookups. Inline style *attributes* are permitted (`style-src-attr 'unsafe-inline'`), which the page uses for bar widths; they cannot run script.
+- **Strict CSP.** Scripts and style elements must match the page's own hashes, and the CSP blocks inline and foreign scripts. It does not restrict destinations: `connect-src` allows any `http(s)` origin because you can type any node URL, so the "only to the server you chose" guarantee comes from the code, not from the CSP. Inline style *attributes* are permitted (`style-src-attr 'unsafe-inline'`), which the page uses for bar widths; they cannot run script.
 
 See [docs/threat-model.md](docs/threat-model.md) and [SECURITY.md](SECURITY.md).
 

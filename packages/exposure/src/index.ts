@@ -5,7 +5,7 @@ export { parseDescriptor, deriveScript, chainLabelName, DescriptorError, type De
 export { descriptorChecksum } from './checksum.ts';
 export { parseExtendedKey, looksLikeXpub, type ExtendedKey } from './xpub.ts';
 export { classify, RULES, RULES_VERSION, type Rule, type Classification } from './classify.ts';
-export { scan, buildReport, descriptorsForXpub, ScanError, type ScanOptions, type ScanProgress, type XpubKind } from './scan.ts';
+export { scan, buildReport, descriptorsForXpub, ScanError, type ScanErrorCode, type ScanOptions, type ScanProgress, type XpubKind } from './scan.ts';
 export { BackendError, type Backend, type OutputInfo } from './backend.ts';
 export { createEsploraBackend, normalizeBaseUrl, PUBLIC_ESPLORA, type EsploraOptions } from './esplora.ts';
 export { createFixtureBackend, type FixtureData, type FixtureScript } from './offline.ts';

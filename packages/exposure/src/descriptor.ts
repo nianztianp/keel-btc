@@ -14,7 +14,8 @@ export type DescriptorErrorCode =
   | 'bad-key'
   | 'multipath-mismatch'
   | 'network-mismatch'
-  | 'uncompressed-key';
+  | 'uncompressed-key'
+  | 'too-many-keys';
 
 export class DescriptorError extends Error {
   readonly code: DescriptorErrorCode;
@@ -157,7 +158,7 @@ function parseNode(s: string, depth: number, parent: string | null): DescNode {
       if (parent) throw new DescriptorError('unsupported', 'tr must be top level');
       const parts = splitTopLevel(args);
       if (parts.length > 1) throw new DescriptorError('unsupported', 'tr() with a script tree: export a descriptor of the key path only, or use an address list');
-      return { t: 'tr', key: parseKey(parts[0]!, { xonlyOk: true }) };
+      return { t: 'tr', key: parseKey(parts[0]!, { xonlyOk: true, compressedOnly: true }) };
     }
     case 'multi':
     case 'sortedmulti': {
@@ -165,8 +166,9 @@ function parseNode(s: string, depth: number, parent: string | null): DescNode {
       if (!/^[1-9]\d{0,2}$/.test(k ?? '')) throw new DescriptorError('syntax', 'multisig threshold');
       const kn = Number(k);
       if (kn > keys.length) throw new DescriptorError('syntax', 'multisig threshold');
-      const maxKeys = parent === 'sh' ? 15 : 20;
-      if (keys.length > maxKeys) throw new DescriptorError('syntax', `multisig has more than ${maxKeys} keys`);
+      // 15 keys is the P2SH script-size limit; the script builder Keel uses supports 16 at most (17 to 20 are valid on chain but not derivable here).
+      const maxKeys = parent === 'sh' ? 15 : 16;
+      if (keys.length > maxKeys) throw new DescriptorError('too-many-keys', `multisig has more than ${maxKeys} keys`);
       return { t: fn, k: kn, keys: keys.map((x) => parseKey(x, { xonlyOk: false, compressedOnly: parent === 'wsh' })) };
     }
     case 'sh':
@@ -248,7 +250,10 @@ export function parseDescriptor(text: string): Descriptor {
   }
   if (keys.some((k) => k.kind === 'hd' && k.wildcard) && keys.some((k) => k.kind === 'hd' && !k.wildcard))
     throw new DescriptorError('syntax', 'mixed ranged and unranged keys');
-  return { source: text.trim(), node, network, chains, chainLabels, multipath, ranged };
+  const d: Descriptor = { source: text.trim(), node, network, chains, chainLabels, multipath, ranged };
+  // Derive one script now, so a key the script builder rejects (not on the curve, ...) is a parse error, not a crash mid-scan.
+  deriveScript(d, 0, 0, 'mainnet');
+  return d;
 }
 
 // ---- derivation ---------------------------------------------------------
@@ -303,11 +308,17 @@ function kindOf(n: DescNode, script: Uint8Array): ScriptKind {
 }
 
 export function deriveScript(d: Descriptor, chain: number, index: number, network: Network): DerivedScript {
-  const net = btcNetwork(network);
-  const pay = compile(d.node, chain, index, net);
-  const kind = kindOf(d.node, pay.script);
-  const address = pay.address ?? (kind === 'p2pk' || kind === 'p2ms' ? undefined : scriptToAddress(pay.script, network));
-  const single = d.node.t === 'sh' ? d.node.inner : d.node;
-  const pubkey = single.t === 'pkh' || single.t === 'wpkh' ? resolveKey(single.key, chain, index) : undefined;
-  return { script: pay.script, kind, address, pubkey };
+  try {
+    const net = btcNetwork(network);
+    const pay = compile(d.node, chain, index, net);
+    const kind = kindOf(d.node, pay.script);
+    const address = pay.address ?? (kind === 'p2pk' || kind === 'p2ms' ? undefined : scriptToAddress(pay.script, network));
+    const single = d.node.t === 'sh' ? d.node.inner : d.node;
+    const pubkey = single.t === 'pkh' || single.t === 'wpkh' ? resolveKey(single.key, chain, index) : undefined;
+    return { script: pay.script, kind, address, pubkey };
+  } catch (e) {
+    if (e instanceof DescriptorError) throw e;
+    // Library messages can quote the input: replace them with a fixed phrase.
+    throw new DescriptorError('bad-key', 'could not derive a script from these keys');
+  }
 }

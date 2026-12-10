@@ -144,6 +144,7 @@ export async function main(argv: string[], io: Io = nodeIo): Promise<number> {
           : PUBLIC_ESPLORA.testnet.clearnet
       : undefined);
   if (!url && input.type !== 'listunspent') return io.err(t('cli.needBackend')), 2;
+  if (o.onion) io.err(t('cli.onionNote'));
   if (o.public && !o.backend && (input.type === 'xpub' || input.type === 'descriptors')) io.err(c('33', t('cli.publicWarnXpub')));
 
   const gap = o.gap ? Number(o.gap) : 20;
@@ -160,6 +161,7 @@ export async function main(argv: string[], io: Io = nodeIo): Promise<number> {
   } catch (e) {
     if (io.isTTY) process.stderr.write('\n');
     const cause = e instanceof ScanError ? e.cause : e;
+    if (e instanceof ScanError && e.code === 'xpub-type-unknown') return io.err(t('cli.xpubTypeUnknown')), 2;
     if (e instanceof ScanError && e.code === 'limit') io.err(t('scan.limit'));
     else if (cause instanceof BackendError && cause.code === 'rate-limited') io.err(t('scan.rateLimited'));
     else if (cause instanceof BackendError && cause.code === 'network') io.err(t('scan.networkCli'));
@@ -206,6 +208,8 @@ function printReport(r: Report, io: Io, t: ReturnType<typeof makeT>, c: (code: s
   }
   if (r.partial) io.out(c('33', t('result.partial')));
   if (r.utxos.some((u) => u.notes.includes('SIBLING_CHECK_LIMITED'))) io.out(c('90', t('note.SIBLING_CHECK_LIMITED')));
+  // A 3... address reads as plain p2sh: its key (if it is a single-key wallet) cannot be matched against other address types.
+  if (r.utxos.some((u) => u.kind === 'p2sh' && u.ruleId === 'HIDDEN')) io.out(c('90', t('note.P2SH_KEY_UNCHECKED')));
   io.out(
     c('90', `\n${t('result.meta', { checked: r.scriptsChecked, backend: r.backend.replace(/^Esplora /, ''), rules: r.rulesVersion, time: r.scannedAt })}`),
   );
@@ -262,8 +266,8 @@ function runLoan(o: Record<string, unknown>, io: Io, t: ReturnType<typeof makeT>
   const btc = (x: number) => formatBtc(Math.ceil(x * 1e8 - 1e-6));
   const away = (d: number) => (d >= 0 ? t('loan.fallOf', { pct: p(d) }) : t('loan.riseOf', { pct: p(-d) }));
   io.out(`${t('loan.ltvNow')}: ${c('1', p(r.ltv))}  ${t(`loan.status.${r.status}`)}`);
-  io.out(`${t('loan.callAt')}: ${r.callPrice !== null ? `${c('33', fmt(r.callPrice))}  (${away(r.dropToCall!)})` : t('loan.notDisclosed')}`);
-  io.out(`${t('loan.liqAt')}: ${c('31', fmt(r.liquidationPrice))}  (${away(r.dropToLiquidation)})`);
+  io.out(`${t('loan.callAt')}: ${r.callPrice !== null ? `${c('33', fmt(r.callPrice, true))}  (${away(r.dropToCall!)})` : t('loan.notDisclosed')}`);
+  io.out(`${t('loan.liqAt')}: ${c('31', fmt(r.liquidationPrice, true))}  (${away(r.dropToLiquidation)})`);
   const target = p(input.targetLtv!);
   io.out(
     `${t('loan.topUpNow', { target })}: ${r.topUpNow.repay > 0 ? t('loan.repayOr', { cash: fmt(r.topUpNow.repay, true), btc: btc(r.topUpNow.addBtc) }) : t('loan.noTopUp')}`,
@@ -279,7 +283,7 @@ function runLoan(o: Record<string, unknown>, io: Io, t: ReturnType<typeof makeT>
   if (r.projection.length) {
     io.out(`\n${c('1', t('loan.proj.title'))}`);
     for (const x of r.projection)
-      io.out(`  ${t('loan.proj.daysN', { n: x.days }).padEnd(10)} ${fmt(x.loan).padStart(14)}  ${p(x.ltv).padStart(7)}  ${t('loan.liqAt')} ${fmt(x.liquidationPrice)}`);
+      io.out(`  ${t('loan.proj.daysN', { n: x.days }).padEnd(10)} ${fmt(x.loan).padStart(14)}  ${p(x.ltv).padStart(7)}  ${t('loan.liqAt')} ${fmt(x.liquidationPrice, true)}`);
   }
   io.out(c('90', `\n${t('loan.disclaimer')}`));
   return 0;

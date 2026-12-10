@@ -261,6 +261,56 @@ describe('secret refusal: more shapes', () => {
   });
 });
 
+describe('secret refusal: unspaced Japanese, numbered seeds, grouped hex', () => {
+  const words = SEED.split(' ');
+  it('refuses a Japanese seed with no separators at all, in hiragana or katakana', () => {
+    for (const bits of [128, 256] as const) {
+      const m = generateMnemonic(japanese, bits);
+      const flat = m.replace(/[\s\u3000]/g, '');
+      expect(detectSecret(flat)).toBe('mnemonic');
+      const kata = flat.replace(/[\u3041-\u3096]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0x60));
+      expect(detectSecret(kata)).toBe('mnemonic');
+      expect(detectSecret(`seed: ${flat}\n${ADDR}`)).toBe('mnemonic');
+      expect(parseInput(flat)).toEqual({ type: 'secret', secret: 'mnemonic' });
+    }
+  });
+  it('does not flag ordinary Japanese text or short kana', () => {
+    expect(detectSecret('これはひらがなのぶんしょうです。ビットコインのざんだかをかくにんします')).toBeUndefined();
+    expect(detectSecret('ありがとうございます')).toBeUndefined();
+  });
+  it('refuses numbered seeds in the usual styles', () => {
+    const styles: ((w: string, i: number) => string)[] = [
+      (w, i) => `${i + 1}: ${w}`,
+      (w, i) => `${i + 1}. ${w}`,
+      (w, i) => `${i + 1}) ${w}`,
+      (w, i) => `${i + 1} ${w}`,
+      (w, i) => `${String(i + 1).padStart(2, '0')}-${w}`,
+      (w, i) => `#${i + 1} ${w}`,
+      (w, i) => `${i + 1}${w}`,
+    ];
+    for (const f of styles) {
+      expect(detectSecret(words.map(f).join(' '))).toBe('mnemonic');
+      expect(detectSecret(words.map(f).join('\n'))).toBe('mnemonic');
+    }
+  });
+  it('refuses a 64-hex key split into groups by spaces, colons or dashes', () => {
+    for (const n of [2, 4, 8, 16, 32]) {
+      const groups = HEX.match(new RegExp(`.{${n}}`, 'g'))!;
+      for (const sep of [' ', ':', '-', ' - ', '  ']) expect(detectSecret(groups.join(sep))).toBe('hexkey');
+    }
+    expect(detectSecret(`key: ${HEX.match(/.{8}/g)!.join(' ')} (backup)`)).toBe('hexkey');
+    expect(detectSecret((HEX + HEX).match(/.{16}/g)!.join(' '))).toBe('hexkey'); // 128 digits
+  });
+  it('does not flag txids, outpoints, dates, addresses or descriptors', () => {
+    expect(detectSecret(`${TXID}:0`)).toBeUndefined();
+    expect(detectSecret(`${TXID}:0 ${TXID}:12`)).toBeUndefined();
+    expect(detectSecret(`${TXID}:1 2024-01-15 ${ADDR}`)).toBeUndefined();
+    expect(detectSecret(`${ADDR}\n${ADDR}`)).toBeUndefined();
+    expect(detectSecret('wpkh([d34db33f/84h/0h/0h]xpub6BgBgsespWvERF3LHQu6CnqdvfEvtMcQjYrcRzx53QJjSxarj2afYWcLteoGVky7D3UKDP9QyrLprQ3VCECoY49yfdDEHGCtMMj92pReUsQ/0/*)')).toBeUndefined();
+    expect(detectSecret('d34db33f 84 0 0')).toBeUndefined();
+  });
+});
+
 describe('never echoes input fragments', () => {
   it('descriptor errors carry no part of the input', () => {
     const Z = 'zpub6rFR7y4Q2AijBEqTUquhVz398htDFrtymD9xYYfG1m4wAcvPhXNfE3EfH1r1ADqtfSdVCToUG868RvUUkgDKf31mGDtKsAYz2oz2AGutZYs';
