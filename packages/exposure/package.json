@@ -1,6 +1,6 @@
 {
   "name": "@keel-btc/exposure",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Private, wallet-level Bitcoin quantum exposure engine: parse addresses, xpubs and descriptors, derive locally, classify each UTXO against reviewed rules.",
   "license": "MIT",
   "type": "module",

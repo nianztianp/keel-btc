@@ -61,3 +61,15 @@ export function download(name: string, mime: string, body: string) {
 export function btcTopUp(btc: number): string {
   return formatBtc(btc > 0 ? btcUp(btc) : 0);
 }
+
+/**
+ * True when an https page would be blocked from fetching `url` (mixed content):
+ * plain http:// to anything except localhost / 127.0.0.1 / [::1].
+ */
+export function isBlockedMixedContent(pageProtocol: string, url: string): boolean {
+  if (pageProtocol !== 'https:') return false;
+  const m = /^\s*http:\/\/([^/?#]*)/i.exec(url);
+  if (!m) return false;
+  const host = (m[1]!.split('@').pop() ?? '').replace(/:\d*$/, '').toLowerCase();
+  return !(host === 'localhost' || host === '127.0.0.1' || host === '[::1]');
+}
