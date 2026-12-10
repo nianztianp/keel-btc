@@ -30,6 +30,8 @@ Single-address checkers already exist. Keel covers the step after "am I exposed?
 
 ## Use it
 
+**In your browser.** Open https://nianztianp.github.io/keel-btc/. It is the same single file as the release, published by GitHub Actions from `main`; the page loads nothing else and sends nothing until you start a check. Browsers block a hosted (https) page from reaching a node at a plain `http://` address on your network, so for your own node at home use the downloaded file below, or give the node an https address.
+
 **Web app.** Download `keel.html` from the [latest release](../../releases), check its SHA-256 against `SHA256SUMS`, and open it. It is one self-contained file with a strict Content-Security-Policy, and it works offline. Releases are built by GitHub Actions from the tagged commit. CI checks that two consecutive builds of the web app on the same runner give byte-identical output. Reproducibility across different machines is a goal, supported by a pinned lockfile, but it is not guaranteed or checked; you can try it yourself and compare hashes (`pnpm install --frozen-lockfile && pnpm build && sha256sum packages/web/dist/index.html`).
 
 **Using your own node from the downloaded page.** A page opened from disk (`file://`) sends the request origin `null`, and most Esplora/mempool servers do not allow that origin by default. If lookups fail with a network error, either allow cross-origin requests on your node (for example `Access-Control-Allow-Origin: *` on your reverse proxy, which is harmless for a read-only public-data API on your own network), or use the CLI, which is not subject to CORS.
