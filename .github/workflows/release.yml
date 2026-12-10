@@ -1,37 +1,73 @@
 name: release
+# Publishes a release when packages/web/package.json has a version with no release yet.
+# Runs on pushes to main (so releases need no tag push), on v* tags, and by hand.
 on:
   push:
+    branches: [main]
     tags: ['v*']
+  workflow_dispatch:
 permissions:
   contents: write
+concurrency:
+  group: release
+  cancel-in-progress: false
 jobs:
   release:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - name: Version and skip check
+        id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p "require('./packages/web/package.json').version")
+          tag="v$version"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [ "${GITHUB_REF_TYPE}" = tag ] && [ "${GITHUB_REF_NAME}" != "$tag" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match package version $version"; exit 1
+          fi
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' 2>/dev/null | grep -qx keel.html; then
+            echo "Release $tag already has keel.html; nothing to do."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.v.outputs.skip == 'false'
+        uses: pnpm/action-setup@v4
+      - if: steps.v.outputs.skip == 'false'
+        uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm lint
-      - run: pnpm test
-      - run: pnpm build
+      - if: steps.v.outputs.skip == 'false'
+        run: pnpm install --frozen-lockfile
+      - if: steps.v.outputs.skip == 'false'
+        run: pnpm lint
+      - if: steps.v.outputs.skip == 'false'
+        run: pnpm test
+      - if: steps.v.outputs.skip == 'false'
+        run: pnpm build
       - name: Build is reproducible
+        if: steps.v.outputs.skip == 'false'
         run: |
           sha256sum packages/web/dist/index.html | tee first.txt
           pnpm --filter @keel-btc/web build > /dev/null
           sha256sum -c first.txt
       - name: Collect release files
+        if: steps.v.outputs.skip == 'false'
         run: |
           mkdir release
           cp packages/web/dist/index.html release/keel.html
           cp packages/cli/dist/keel.js release/keel.js
           cd release
           sha256sum keel.html keel.js | tee SHA256SUMS
-      - uses: softprops/action-gh-release@v2
+      - if: steps.v.outputs.skip == 'false'
+        uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.v.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: Keel ${{ steps.v.outputs.tag }}
           files: |
             release/keel.html
             release/keel.js
