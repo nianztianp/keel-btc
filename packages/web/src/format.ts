@@ -13,11 +13,24 @@ export function btcLocale(sats: number, locale: string): string {
   return `${Number(int).toLocaleString(locale)}.${frac}`;
 }
 
-/** Parse user-typed numbers: accepts full-width digits, commas and spaces. */
+/**
+ * Parse user-typed numbers: full-width digits, spaces and underscores are ignored.
+ * Commas are thousands separators only when every group after a comma has exactly 3 digits
+ * (1,234,567.8). A single comma with no dot is a decimal point ("1,5" is 1.5). Anything else
+ * that is ambiguous returns NaN, which the UI treats as invalid input.
+ */
 export function parseNum(s: string): number {
-  const t = s.normalize('NFKC').replace(/[,\s_']/g, '').replace(/。/g, '.');
+  const t = s.normalize('NFKC').replace(/[\s_']/g, '').replace(/。/g, '.');
   if (t === '') return NaN;
-  return Number(t);
+  if (!t.includes(',')) return Number(t);
+  const commas = t.split(',').length - 1;
+  if (!t.includes('.') && commas === 1 && !/^\d{1,3},\d{3}$/.test(t)) return Number(t.replace(',', '.'));
+  const parts = t.split(',');
+  const [first, ...rest] = parts;
+  const lastInt = rest[rest.length - 1]!.split('.')[0]!;
+  const groups = [...rest.slice(0, -1), lastInt];
+  if (/^\d{1,3}$/.test(first!) && groups.every((g) => /^\d{3}$/.test(g))) return Number(t.replace(/,/g, ''));
+  return NaN;
 }
 
 export function money(v: number, currency: string, locale: string, roundUp = false): string {
