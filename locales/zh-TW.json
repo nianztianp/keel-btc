@@ -41,6 +41,8 @@
   "backend.own": "我自己的節點（Esplora 或 mempool API）",
   "backend.ownHelp": "隱私最佳。Umbrel / Start9 的 mempool 通常是 http://umbrel.local:3006/api",
   "backend.ownUrl": "API 網址",
+  "backend.mixedContent": "瀏覽器不允許此頁面連線到 http:// 位址。請{download}（單一檔案）並在您的電腦上開啟，或改用節點的 https:// 位址。",
+  "backend.mixedContentDownload": "下載 Keel",
   "backend.tor": "透過 Tor 連到 mempool.space（請用 Tor Browser 開啟 Keel）",
   "backend.torHelp": "mempool.space 會看到查詢內容，但看不到你的 IP 位址。",
   "backend.clearnet": "mempool.space（一般網路）",

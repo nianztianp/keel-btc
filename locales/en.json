@@ -41,6 +41,8 @@
   "backend.own": "My own node (Esplora or mempool API)",
   "backend.ownHelp": "Best for privacy. Umbrel / Start9 mempool: often http://umbrel.local:3006/api",
   "backend.ownUrl": "API URL",
+  "backend.mixedContent": "Browsers block this page from reaching an http:// address. {download} (one file) and open it from your computer, or use an https:// address for your node.",
+  "backend.mixedContentDownload": "Download Keel",
   "backend.tor": "mempool.space over Tor (open Keel in Tor Browser)",
   "backend.torHelp": "mempool.space sees the lookups but not your IP address.",
   "backend.clearnet": "mempool.space (regular internet)",

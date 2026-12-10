@@ -13,6 +13,7 @@ import {
   type XpubKind,
 } from '@keel-btc/exposure';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { isBlockedMixedContent } from './format.ts';
 import { useI18n } from './i18n.ts';
 import { Results } from './Results.tsx';
 
@@ -224,14 +225,32 @@ export function ExposureTab() {
         <legend class="h2">{t('backend.title')}</legend>
         <Choice mode="own" prefs={prefs} setPrefs={setPrefs} label={t('backend.own')} help={t('backend.ownHelp')}>
           {prefs.mode === 'own' && (
-            <input
-              type="url"
-              class="url"
-              aria-label={t('backend.ownUrl')}
-              placeholder="http://umbrel.local:3006/api"
-              value={prefs.url}
-              onInput={(e) => setPrefs({ ...prefs, url: (e.target as HTMLInputElement).value })}
-            />
+            <>
+              <input
+                type="url"
+                class="url"
+                aria-label={t('backend.ownUrl')}
+                placeholder="http://umbrel.local:3006/api"
+                value={prefs.url}
+                onInput={(e) => setPrefs({ ...prefs, url: (e.target as HTMLInputElement).value })}
+              />
+              {isBlockedMixedContent(location.protocol, prefs.url) && (
+                <p class="small muted">
+                  {t('backend.mixedContent', { download: '\u0001' })
+                    .split('\u0001')
+                    .flatMap((part, i) =>
+                      i === 0
+                        ? [part]
+                        : [
+                            <a href="https://github.com/nianztianp/keel-btc/releases/latest" rel="noreferrer noopener" target="_blank">
+                              {t('backend.mixedContentDownload')}
+                            </a>,
+                            part,
+                          ],
+                    )}
+                </p>
+              )}
+            </>
           )}
         </Choice>
         <Choice mode="tor" prefs={prefs} setPrefs={setPrefs} label={t('backend.tor')} help={t('backend.torHelp')} />

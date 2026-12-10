@@ -41,6 +41,8 @@
   "backend.own": "自分のノード（Esplora または mempool API）",
   "backend.ownHelp": "プライバシー面で最適です。Umbrel / Start9 の mempool は多くの場合 http://umbrel.local:3006/api",
   "backend.ownUrl": "API の URL",
+  "backend.mixedContent": "このページからは http:// のアドレスにアクセスできません（ブラウザの制限です）。{download}（1ファイル）してお使いのコンピューターで開くか、ノードの https:// アドレスをご利用ください。",
+  "backend.mixedContentDownload": "Keel をダウンロード",
   "backend.tor": "Tor 経由の mempool.space（Tor Browser で Keel を開いてください）",
   "backend.torHelp": "mempool.space には参照内容は見えますが、あなたの IP アドレスは見えません。",
   "backend.clearnet": "mempool.space（通常のインターネット）",
